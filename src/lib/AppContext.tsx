@@ -29,7 +29,13 @@ export interface PlannerItem {
   isDone: boolean;
 }
 
-type QualityPriceMap = Record<number, number>;
+type QualityPriceMap = Partial<Record<1 | 2 | 3 | 4 | 5, number>>;
+
+export interface MarketPriceMetadata {
+  city: string;
+  updatedAt: string;
+  side: 'sell' | 'buy' | 'history';
+}
 
 interface CalculatorPreferences {
   tax: number;
@@ -81,23 +87,36 @@ function readStoredValue<T>(key: string, fallback: T): T {
   }
 }
 
-function normalizePlannerItems(items: PlannerItem[]): PlannerItem[] {
-  return items.map((item) => ({
-    ...item,
-    salePriceSnapshot: typeof item.salePriceSnapshot === 'number' ? item.salePriceSnapshot : 0,
-    returnRate: typeof item.returnRate === 'number' ? item.returnRate : 24.8,
-    useFocus: Boolean(item.useFocus),
-    blackMarket: Boolean(item.blackMarket),
-    taxRate: typeof item.taxRate === 'number' ? item.taxRate : 6.5,
-    materialsSnapshot:
-      Array.isArray(item.materialsSnapshot) && item.materialsSnapshot.length > 0
-        ? item.materialsSnapshot
-        : getFallbackRecipe(item.item.id),
-    materialPricesSnapshot:
-      item.materialPricesSnapshot && typeof item.materialPricesSnapshot === 'object'
-        ? item.materialPricesSnapshot
-        : {},
-  }));
+function normalizePlannerItems(items: unknown): PlannerItem[] {
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter((item): item is PlannerItem =>
+      Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.item?.id === 'string')
+    )
+    .map((item) => {
+      const materialsSnapshot = Array.isArray(item.materialsSnapshot)
+        ? item.materialsSnapshot.filter((material) =>
+            material && typeof material.id === 'string' && Number.isFinite(material.quantity) && material.quantity > 0
+          )
+        : [];
+
+      return {
+        ...item,
+        quantity: Number.isFinite(item.quantity) && item.quantity > 0 ? item.quantity : 1,
+        salePriceSnapshot: Number.isFinite(item.salePriceSnapshot) ? item.salePriceSnapshot : 0,
+        returnRate: Number.isFinite(item.returnRate) ? item.returnRate : 24.8,
+        useFocus: Boolean(item.useFocus),
+        blackMarket: Boolean(item.blackMarket),
+        taxRate: Number.isFinite(item.taxRate) ? item.taxRate : 6.5,
+        isDone: Boolean(item.isDone),
+        materialsSnapshot: materialsSnapshot.length > 0 ? materialsSnapshot : getFallbackRecipe(item.item.id),
+        materialPricesSnapshot:
+          item.materialPricesSnapshot && typeof item.materialPricesSnapshot === 'object'
+            ? item.materialPricesSnapshot
+            : {},
+      };
+    });
 }
 
 // --- Initial Data ---
@@ -258,6 +277,8 @@ interface AppContextType {
   setAllManualSellPrices: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   allMarketPrices: Record<string, number>;
   setAllMarketPrices: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+  marketPriceMetadata: Record<string, MarketPriceMetadata>;
+  setMarketPriceMetadata: React.Dispatch<React.SetStateAction<Record<string, MarketPriceMetadata>>>;
   allMarketQualityPrices: Record<string, QualityPriceMap>;
   setAllMarketQualityPrices: React.Dispatch<React.SetStateAction<Record<string, QualityPriceMap>>>;
 }
@@ -296,6 +317,8 @@ const AppContext = createContext<AppContextType>({
   setAllManualSellPrices: () => {},
   allMarketPrices: {},
   setAllMarketPrices: () => {},
+  marketPriceMetadata: {},
+  setMarketPriceMetadata: () => {},
   allMarketQualityPrices: {},
   setAllMarketQualityPrices: () => {},
 });
@@ -316,6 +339,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [itemOverrides, setItemOverrides] = useState<Record<string, Record<string, number>>>({});
   const [allManualSellPrices, setAllManualSellPrices] = useState<Record<string, number>>({});
   const [allMarketPrices, setAllMarketPrices] = useState<Record<string, number>>({});
+  const [marketPriceMetadata, setMarketPriceMetadata] = useState<Record<string, MarketPriceMetadata>>({});
   const [allMarketQualityPrices, setAllMarketQualityPrices] = useState<Record<string, QualityPriceMap>>({});
   const [hasHydratedStorage, setHasHydratedStorage] = useState(false);
 
@@ -332,6 +356,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSidebarCollapsed(readStoredValue(STORAGE_KEYS.sidebarCollapsed, false));
     setTheme(readStoredValue('theme', 'mochi'));
     setAllMarketPrices(readStoredValue(MARKET_PRICES_KEY, {}));
+    setMarketPriceMetadata(readStoredValue('albion_market_price_metadata_v1', {}));
     
     const manualData = readStoredValue('albion_calculator_manual_data_v2_albion_printer_match', { overrides: {}, sellPrices: {} });
     setItemOverrides(manualData.overrides || {});
@@ -393,6 +418,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(MARKET_PRICES_KEY, JSON.stringify(allMarketPrices));
   }, [hasHydratedStorage, allMarketPrices]);
 
+  useEffect(() => {
+    if (!hasHydratedStorage) return;
+    localStorage.setItem('albion_market_price_metadata_v1', JSON.stringify(marketPriceMetadata));
+  }, [hasHydratedStorage, marketPriceMetadata]);
+
   const addPlannerItem = useCallback((item: Omit<PlannerItem, 'id'>) => {
     const newItem = { ...item, id: nanoid() };
     setPlannerItems(prev => [...prev, newItem]);
@@ -444,6 +474,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemOverrides, setItemOverrides,
       allManualSellPrices, setAllManualSellPrices,
       allMarketPrices, setAllMarketPrices,
+      marketPriceMetadata, setMarketPriceMetadata,
       allMarketQualityPrices, setAllMarketQualityPrices,
     }}>
       {children}

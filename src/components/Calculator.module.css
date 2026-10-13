@@ -399,6 +399,13 @@
   font-weight: 800;
 }
 
+.priceAge {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+
 .priceSecondaryBtn {
   min-width: 90px;
   min-height: 38px;
@@ -1156,6 +1163,78 @@
   flex-direction: column;
   min-height: 160px;
 }
+
+.refreshCraftListBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid rgba(var(--primary-rgb), 0.32);
+  border-radius: 9px;
+  background: rgba(var(--primary-rgb), 0.12);
+  color: var(--primary);
+  font-size: 0.62rem;
+  font-weight: 850;
+  letter-spacing: 0.45px;
+  cursor: pointer;
+  transition: background 0.18s ease, opacity 0.18s ease;
+}
+
+.refreshCraftListBtn:hover:not(:disabled) { background: rgba(var(--primary-rgb), 0.2); }
+.refreshCraftListBtn:disabled { cursor: wait; opacity: 0.62; }
+.refreshSpinning { animation: craft-refresh-spin 0.9s linear infinite; }
+@keyframes craft-refresh-spin { to { transform: rotate(360deg); } }
+
+.craftListSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 18px;
+  color: var(--text-muted);
+  font-size: 0.67rem;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+}
+
+.craftListProfitCount {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(45, 190, 125, 0.12);
+  color: #39c98a;
+  white-space: nowrap;
+}
+
+.craftTableScroll { width: 100%; max-height: 390px; overflow: auto; }
+.craftTableScroll::-webkit-scrollbar { width: 5px; height: 5px; }
+.craftTableScroll::-webkit-scrollbar-thumb { background: rgba(var(--primary-rgb), 0.4); border-radius: 8px; }
+.craftTable { width: 100%; min-width: 700px; border-collapse: separate; border-spacing: 0; text-align: right; }
+.craftTable th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 14px;
+  background: rgba(var(--surface-rgb), 0.98);
+  color: var(--text-muted);
+  font-size: 0.57rem;
+  font-weight: 850;
+  letter-spacing: 0.65px;
+  white-space: nowrap;
+}
+.craftTable th:first-child { text-align: left; padding-left: 18px; }
+.craftTable td { padding: 9px 14px; border-bottom: 1px solid rgba(var(--primary-rgb), 0.1); color: var(--text); font-size: 0.68rem; font-weight: 750; white-space: nowrap; }
+.craftTable td:first-child { width: 38%; padding-left: 18px; text-align: left; }
+.craftTableRow { cursor: pointer; transition: background 0.16s ease; }
+.craftTableRow:hover { background: rgba(var(--primary-rgb), 0.075); }
+.craftItemCell { display: flex; align-items: center; gap: 10px; min-width: 230px; }
+.craftRank { color: var(--text-muted); font-size: 0.58rem; font-variant-numeric: tabular-nums; }
+.craftItemImg { width: 34px; height: 34px; object-fit: contain; border-radius: 7px; background: rgba(var(--surface-rgb), 0.7); }
+.craftItemName { color: var(--text); font-size: 0.69rem; font-weight: 800; white-space: normal; }
+.craftCellMeta { margin-top: 3px; color: var(--text-muted); font-size: 0.57rem; font-weight: 550; }
+.craftPositive { color: #39c98a !important; }
+.craftNegative { color: #f07878 !important; }
+.craftNoData { color: var(--text-muted) !important; font-weight: 550 !important; }
 
 .resList {
   width: 100%;

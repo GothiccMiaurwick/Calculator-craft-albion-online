@@ -177,6 +177,27 @@
   transition: border-color 0.15s, background 0.15s;
 }
 
+.priceInputWrap {
+  min-width: 0;
+}
+
+.priceMeta {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.bulkPriceStatus {
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
 .resourcePriceInput:focus {
   border-color: var(--primary);
   background: var(--surface-3);

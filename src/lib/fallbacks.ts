@@ -81,6 +81,10 @@ const SHAPESHIFTER_SPECIALS: Record<string, string> = {
 };
 
 const RESOURCE_RECIPE_OVERRIDES: Record<string, Array<{ resource: ResourceType; quantity: number }>> = {
+  CAPE: [
+    { resource: 'tela', quantity: 4 },
+    { resource: 'cuero', quantity: 4 },
+  ],
   MAIN_HAMMER: [{ resource: 'lingote', quantity: 24 }],
   MAIN_CARVINGSWORD: [
     { resource: 'lingote', quantity: 20 },

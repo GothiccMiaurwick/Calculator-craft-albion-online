@@ -35,7 +35,7 @@ export interface Category {
   subcategories: Subcategory[];
 }
 
-export const CITIES = ['Caerleon', 'Lymhurst', 'Bridgewatch', 'Martlock', 'Thetford', 'Fort Sterling'];
+export const CITIES = ['Caerleon', 'Lymhurst', 'Bridgewatch', 'Martlock', 'Thetford', 'Fort Sterling', 'Brecilien'];
 export const SERVERS: { id: Server; name: string }[] = [
   { id: 'west', name: 'Americas (West)' },
   { id: 'east', name: 'Asia (East)' },
@@ -387,8 +387,8 @@ export const CATEGORIES: Category[] = [
         id: 'chaquetas_cuero', name: 'CHAQUETAS DE CUERO',
         items: [
           buildTreeItem('ARMOR_LEATHER_SET1', 'CHAQUETA DE MERCENARIO', 'pecheras', 'chaquetas_cuero'),
-          buildTreeItem('ARMOR_LEATHER_SET2', 'CHAQUETA DE ASESINO', 'pecheras', 'chaquetas_cuero'),
-          buildTreeItem('ARMOR_LEATHER_SET3', 'CHAQUETA DE CAZADOR', 'pecheras', 'chaquetas_cuero'),
+          buildTreeItem('ARMOR_LEATHER_SET2', 'CHAQUETA DE CAZADOR', 'pecheras', 'chaquetas_cuero'),
+          buildTreeItem('ARMOR_LEATHER_SET3', 'CHAQUETA DE ASESINO', 'pecheras', 'chaquetas_cuero'),
           buildTreeItem('ARMOR_LEATHER_MORGANA', 'CHAQUETA DE ACECHADOR', 'pecheras', 'chaquetas_cuero'),
           buildTreeItem('ARMOR_LEATHER_HELL', 'CHAQUETA DE VÁNDALO', 'pecheras', 'chaquetas_cuero'),
           buildTreeItem('ARMOR_LEATHER_UNDEAD', 'CHAQUETA DE ESPECTRO', 'pecheras', 'chaquetas_cuero'),
@@ -502,6 +502,15 @@ export const CATEGORIES: Category[] = [
           buildTreeItem('BAG', 'BOLSA', 'bolsas', 'bolsas'),
           buildTreeItem('BAG_INSIGHT', 'BOLSA DE VISIÓN', 'bolsas', 'bolsas'),
         ],
+      },
+    ],
+  },
+  {
+    id: 'capas', name: 'CAPAS', icon: 'Shirt',
+    subcategories: [
+      {
+        id: 'capas', name: 'CAPAS',
+        items: [buildTreeItem('CAPE', 'CAPA', 'capas', 'capas')],
       },
     ],
   },

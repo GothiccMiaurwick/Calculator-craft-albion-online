@@ -1,19 +1,19 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import clsx from 'clsx';
-import { Check, Download, Globe2, Plus, Search, X } from 'lucide-react';
+import { Download, Globe2 } from 'lucide-react';
 import styles from './page.module.css';
 
 import { SPECS_DATA } from '@/lib/specsData';
 import { SwordIcon, HelmetIcon, ChestIcon, BootIcon, ShieldIcon, BagIcon, ShirtIcon, BookIcon } from '@/components/Icons';
-import { getItemImageUrl, CITIES } from '@/lib/items';
+import { getItemImageUrl, CITIES, SERVERS } from '@/lib/items';
 import { useApp } from '@/lib/AppContext';
-import type { ResourceRow } from '@/lib/AppContext';
+import type { MarketPriceMetadata, ResourceRow } from '@/lib/AppContext';
 import { ARTIFACT_BASE_DATA } from '@/lib/artifacts';
 import { getArtifactCategoryName, getArtifactNameByBaseId, getDisplayLocale, getItemNameByBaseId, getJournalDisplayName, getJournalWorkerName, getResourceLabel, translateLooseUiLabel } from '@/lib/i18n';
-import { fetchPrices } from '@/lib/api';
+import { fetchPrices, formatPriceAge } from '@/lib/api';
 
 const ICON_MAP: Record<string, ReactNode> = {
   Sword: <SwordIcon size={22} />,
@@ -38,12 +38,6 @@ const RESOURCE_OPTIONS = [
   { id: 'lingote', api: 'METALBAR', labelEs: 'LINGOTE', labelEn: 'BAR', city: 'Thetford' },
   { id: 'tablas', api: 'PLANKS', labelEs: 'TABLAS', labelEn: 'PLANKS', city: 'Fort Sterling' },
   { id: 'cuero', api: 'LEATHER', labelEs: 'CUERO', labelEn: 'LEATHER', city: 'Martlock' },
-] as const;
-
-const SERVER_OPTIONS = [
-  { id: 'west', label: 'AMERICA' },
-  { id: 'europe', label: 'EUROPE' },
-  { id: 'east', label: 'ASIA' },
 ] as const;
 
 const JOURNAL_IMG_MAP: Record<string, string> = {
@@ -141,8 +135,26 @@ function getResourceItemId(tier: string, resourceApi: string) {
   const m = tier.match(/T(\d+)\.(\d+)/);
   if (!m) return `T4_${resourceApi}`;
   const [, tierN, enchantN] = m;
-  const suffix = enchantN === '0' ? '' : `_LEVEL${enchantN}@${enchantN}`;
+  const suffix = enchantN === '0' ? '' : `@${enchantN}`;
   return `T${tierN}_${resourceApi}${suffix}`;
+}
+
+function splitItemIds(ids: string[], maxPathLength = 2700) {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let length = 0;
+  for (const id of ids) {
+    const nextLength = length + (current.length > 0 ? 1 : 0) + id.length;
+    if (current.length > 0 && nextLength > maxPathLength) {
+      chunks.push(current);
+      current = [];
+      length = 0;
+    }
+    current.push(id);
+    length += (current.length > 1 ? 1 : 0) + id.length;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
 }
 
 function normalizeSearchText(value: string) {
@@ -268,6 +280,8 @@ export default function DatabasePage() {
     calculatorPreferences,
     server,
     setAllMarketPrices,
+    marketPriceMetadata,
+    setMarketPriceMetadata,
   } = useApp();
   const locale = calculatorPreferences.locale;
   const localeCode = getDisplayLocale(locale);
@@ -275,100 +289,103 @@ export default function DatabasePage() {
   const [tab, setTab] = useState<'recursos' | 'diarios' | 'artefactos' | 'specs'>('recursos');
   const [specsSearch, setSpecsSearch] = useState('');
   const [expandedSubcats, setExpandedSubcats] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState(false);
-  const [pricesModalOpen, setPricesModalOpen] = useState(false);
-  const [selectedPriceResource, setSelectedPriceResource] = useState<(typeof RESOURCE_OPTIONS)[number]['id']>('tela');
-  const [selectedPriceServer, setSelectedPriceServer] = useState(server);
-  const [priceResults, setPriceResults] = useState<Record<string, number>>({});
-  const [priceSearchDone, setPriceSearchDone] = useState(false);
-  const [artifactLoading, setArtifactLoading] = useState(false);
-  const [artifactDone, setArtifactDone] = useState(false);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState('');
+  const bulkStatusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function fetchArtifactPrices() {
-    setArtifactLoading(true);
-    setArtifactDone(false);
+  const showBulkStatus = (message: string) => {
+    if (bulkStatusTimer.current) clearTimeout(bulkStatusTimer.current);
+    setBulkStatus(message);
+    bulkStatusTimer.current = setTimeout(() => {
+      setBulkStatus('');
+      bulkStatusTimer.current = null;
+    }, 3000);
+  };
+
+  useEffect(() => () => {
+    if (bulkStatusTimer.current) clearTimeout(bulkStatusTimer.current);
+  }, []);
+
+  async function updateAllMarketPrices() {
+    setBulkLoading(true);
+    setBulkStatus('');
+
+    const resourceUpdates: Record<string, Partial<ResourceRow>> = {};
+    const nextPrices: Record<string, number> = {};
+    const nextMetadata: Record<string, MarketPriceMetadata> = {};
+    const nextArtifacts: Record<string, number> = {};
+    const resourceCounts: Record<string, number> = Object.fromEntries(RESOURCE_OPTIONS.map((option) => [option.id, 0]));
+
     try {
-      const allIds = ARTIFACT_BASE_DATA.flatMap((art) =>
-        [4, 5, 6, 7, 8].map((t) => `T${t}_ARTEFACT_${art.id}`)
-      );
-      const chunkSize = 40;
-      const nextPrices: Record<string, number> = {};
-      for (let i = 0; i < allIds.length; i += chunkSize) {
-        const chunk = allIds.slice(i, i + chunkSize);
-        const prices = await fetchPrices(chunk, server, CITIES);
-        for (const fullId of chunk) {
-          const matches = prices.filter(
-            (p) => p.item_id === fullId && p.sell_price_min > 0
+      const resourceResults = await Promise.allSettled(RESOURCE_OPTIONS.map(async (option) => {
+        const itemIds = resources.map((row) => getResourceItemId(row.tier, option.api));
+        const prices = await fetchPrices(itemIds, server, [option.city]);
+        return { option, prices };
+      }));
+
+      for (const outcome of resourceResults) {
+        if (outcome.status !== 'fulfilled') continue;
+        const { option, prices } = outcome.value;
+        for (const resourceRow of resources) {
+          const itemId = getResourceItemId(resourceRow.tier, option.api);
+          const result = prices.find((price) =>
+            price.item_id === itemId && price.city === option.city && price.quality === 1 && price.sell_price_min > 0
           );
-          if (matches.length > 0) {
-            nextPrices[fullId] = Math.min(...matches.map((p) => p.sell_price_min));
-          }
-        }
-      }
-      setArtifactPrices((prev) => ({ ...prev, ...nextPrices }));
-      setAllMarketPrices((prev) => ({ ...prev, ...nextPrices }));
-      setArtifactDone(true);
-    } catch (e) {
-      console.error('Failed to fetch artifact prices', e);
-    } finally {
-      setArtifactLoading(false);
-    }
-  }
-  const selectedResourceOption = RESOURCE_OPTIONS.find((option) => option.id === selectedPriceResource) ?? RESOURCE_OPTIONS[0];
-  const selectedPriceCity = selectedResourceOption.city;
+          if (!result) continue;
 
-  async function searchResourcePrices() {
-    setLoading(true);
-    setPriceSearchDone(false);
-    setPriceResults({});
-
-    try {
-      const resourceApi = selectedResourceOption.api;
-      const ids = resources.map((row) => {
-        return getResourceItemId(row.tier, resourceApi);
-      }).filter(Boolean);
-
-      const prices = await fetchPrices(ids, selectedPriceServer, [selectedPriceCity]);
-      const nextResults: Record<string, number> = {};
-
-      for (const row of resources) {
-        const apiId = getResourceItemId(row.tier, resourceApi);
-        const matches = prices.filter((p) => p.item_id === apiId && p.city === selectedPriceCity && p.sell_price_min > 0);
-
-        if (matches.length > 0) {
-          nextResults[row.tier] = Math.min(...matches.map((p) => p.sell_price_min));
+          resourceUpdates[resourceRow.tier] = {
+            ...(resourceUpdates[resourceRow.tier] ?? {}),
+            [option.id]: result.sell_price_min,
+          };
+          nextPrices[itemId] = result.sell_price_min;
+          nextMetadata[itemId] = { city: result.city, updatedAt: result.sell_price_min_date, side: 'sell' };
+          resourceCounts[option.id] += 1;
         }
       }
 
-      setPriceResults(nextResults);
-      setPriceSearchDone(true);
-    } catch (e) {
-      console.error('Failed to fetch selected resource prices', e);
-      setPriceSearchDone(true);
-    } finally {
-      setLoading(false);
-    }
-  }
+      const artifactIds = ARTIFACT_BASE_DATA.flatMap((artifact) =>
+        [4, 5, 6, 7, 8].map((tierValue) => `T${tierValue}_ARTEFACT_${artifact.id}`)
+      );
+      const artifactChunks = splitItemIds(artifactIds);
+      const artifactResults = await Promise.allSettled(
+        artifactChunks.map((chunk) => fetchPrices(chunk, server, CITIES))
+      );
+      const artifactRows = artifactResults.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
 
-  function updateResourceDatabaseFromResults() {
-    const newResources = resources.map((row) => {
-      const value = priceResults[row.tier];
-      return value ? { ...row, [selectedPriceResource]: value } : row;
-    });
-    setResources(newResources);
+      for (const itemId of artifactIds) {
+        const candidates = artifactRows
+          .filter((price) => price.item_id === itemId && price.quality === 1 && price.sell_price_min > 0)
+          .sort((a, b) => a.sell_price_min - b.sell_price_min);
+        const result = candidates[0];
+        if (!result) continue;
 
-    setAllMarketPrices(prev => {
-      const next = { ...prev };
-      const apiType = selectedResourceOption.api;
-      for (const row of newResources) {
-        const apiId = getResourceItemId(row.tier, apiType);
-        const value = priceResults[row.tier];
-        if (value) next[apiId] = value;
+        nextArtifacts[itemId] = result.sell_price_min;
+        nextPrices[itemId] = result.sell_price_min;
+        nextMetadata[itemId] = { city: result.city, updatedAt: result.sell_price_min_date, side: 'sell' };
       }
-      return next;
-    });
 
-    setPricesModalOpen(false);
+      setResources((previous) => previous.map((row) => ({ ...row, ...(resourceUpdates[row.tier] ?? {}) })));
+      setArtifactPrices((previous) => ({ ...previous, ...nextArtifacts }));
+      setAllMarketPrices((previous) => ({ ...previous, ...nextPrices }));
+      setMarketPriceMetadata((previous) => ({ ...previous, ...nextMetadata }));
+
+      const resourceSummary = RESOURCE_OPTIONS.map((option) => {
+        const label = locale === 'es' ? option.labelEs : option.labelEn;
+        return `${label} ${resourceCounts[option.id]}/${resources.length} · ${option.city}`;
+      }).join(' | ');
+      const citiesUsed = Array.from(new Set(Object.values(nextMetadata).map((meta) => meta.city)));
+      const serverName = SERVERS.find((entry) => entry.id === server)?.name ?? server;
+      showBulkStatus(
+        locale === 'es'
+          ? `Servidor ${serverName}. Recursos: ${resourceSummary}. Artefactos: ${Object.keys(nextArtifacts).length}/${artifactIds.length} · ${citiesUsed.join(', ') || 'sin cotizaciones'}. Las fechas por precio vienen de la API.`
+          : `Server ${serverName}. Resources: ${resourceSummary}. Artifacts: ${Object.keys(nextArtifacts).length}/${artifactIds.length} · ${citiesUsed.join(', ') || 'no quotes'}. Per-price timestamps come from the API.`
+      );
+    } catch (error) {
+      console.error('Failed to refresh the market database', error);
+      showBulkStatus(locale === 'es' ? 'No se pudo completar la actualización de precios.' : 'Could not finish the price update.');
+    } finally {
+      setBulkLoading(false);
+    }
   }
 
   const resourceRowsByTier = useMemo(() => {
@@ -378,12 +395,6 @@ export default function DatabasePage() {
       return groups;
     }, {});
   }, [resources]);
-
-  const priceResultRows = useMemo(() => {
-    return resources
-      .map((row) => ({ row, value: priceResults[row.tier] }))
-      .filter((entry): entry is { row: ResourceRow; value: number } => typeof entry.value === 'number' && entry.value > 0);
-  }, [priceResults, resources]);
 
   const toggleSubcat = (name: string) => {
     setExpandedSubcats(prev => ({ ...prev, [name]: !prev[name] }));
@@ -438,12 +449,15 @@ export default function DatabasePage() {
         <div className={styles.headerCopy}>
           <div className={styles.titleRow}>
             <h1 className={styles.title}>{dbText.title}</h1>
-            <button className={styles.getPricesBtn} onClick={() => setPricesModalOpen(true)}>
-              <Globe2 size={12} />
-              {dbText.getPrices}
+            <button className={styles.getPricesBtn} onClick={updateAllMarketPrices} disabled={bulkLoading}>
+              {bulkLoading ? <Download size={12} /> : <Globe2 size={12} />}
+              {bulkLoading
+                ? (locale === 'es' ? 'ACTUALIZANDO…' : 'UPDATING…')
+                : (locale === 'es' ? 'ACTUALIZAR RECURSOS Y ARTEFACTOS' : 'UPDATE RESOURCES & ARTIFACTS')}
             </button>
           </div>
           <p className={styles.subtitle}>{dbText.subtitle}</p>
+          {bulkStatus && <div className={styles.bulkPriceStatus} role="status">{bulkStatus}</div>}
         </div>
         <div className={styles.tabGroup}>
           <button
@@ -482,6 +496,7 @@ export default function DatabasePage() {
                       const resourceIndex = resources.findIndex((resourceRow) => resourceRow.tier === row.tier);
                       const label = getResourceLabel(field, locale);
                       const itemId = getResourceItemId(row.tier, RESOURCE_IMG_MAP[field]);
+                      const priceMeta = marketPriceMetadata[itemId];
 
                       return (
                         <div key={`${row.tier}-${field}`} className={styles.resourceCard}>
@@ -494,13 +509,16 @@ export default function DatabasePage() {
                               alt={`${label} ${row.tier}`}
                               className={styles.resourceImg}
                             />
-                            <PriceInput
-                              className={styles.resourcePriceInput}
-                              value={row[field]}
-                              onChange={(val) => updateResource(resourceIndex, field, val)}
-                              placeholder="0"
-                              localeCode={localeCode}
-                            />
+                            <div className={styles.priceInputWrap}>
+                              <PriceInput
+                                className={styles.resourcePriceInput}
+                                value={row[field]}
+                                onChange={(val) => updateResource(resourceIndex, field, val)}
+                                placeholder="0"
+                                localeCode={localeCode}
+                              />
+                              {priceMeta && <small className={styles.priceMeta}>{priceMeta.city} · API {formatPriceAge(priceMeta.updatedAt, locale)}</small>}
+                            </div>
                           </div>
                         </div>
                       );
@@ -587,17 +605,20 @@ export default function DatabasePage() {
                       </div>
                       <div className={styles.resourceCardBody}>
                         <img
-                          src={getItemImageUrl(`T8_ARTEFACT_${art.id}`)}
+                          src={getItemImageUrl(fullId)}
                           alt={displayName}
                           className={styles.resourceImg}
                         />
-                        <PriceInput
-                          className={styles.resourcePriceInput}
-                          value={artifactPrices[fullId] || 0}
-                          onChange={(val) => updateArtifactPrice(fullId, val)}
-                          placeholder="0"
-                          localeCode={localeCode}
-                        />
+                        <div className={styles.priceInputWrap}>
+                          <PriceInput
+                            className={styles.resourcePriceInput}
+                            value={artifactPrices[fullId] || 0}
+                            onChange={(val) => updateArtifactPrice(fullId, val)}
+                            placeholder="0"
+                            localeCode={localeCode}
+                          />
+                          {marketPriceMetadata[fullId] && <small className={styles.priceMeta}>{marketPriceMetadata[fullId].city} · API {formatPriceAge(marketPriceMetadata[fullId].updatedAt, locale)}</small>}
+                        </div>
                       </div>
                     </div>
                   );
@@ -704,158 +725,6 @@ export default function DatabasePage() {
       )}
       </div>
 
-      {pricesModalOpen && (
-        <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="get-prices-title">
-          <div className={styles.pricesModal}>
-            <div className={styles.modalHeader}>
-              <div className={styles.modalTitleWrap}>
-                <Globe2 size={22} className={styles.modalTitleIcon} />
-                <h2 id="get-prices-title" className={styles.modalTitle}>{dbText.getPricesTitle}</h2>
-              </div>
-              <button className={styles.iconButton} onClick={() => setPricesModalOpen(false)} aria-label="Close get prices">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className={styles.modalBody}>
-              <div className={styles.optionBlock}>
-                <div className={styles.optionLabel}>{dbText.resources}</div>
-                <div className={styles.resourcePicker}>
-                  {RESOURCE_OPTIONS.map((option) => {
-                    const active = selectedPriceResource === option.id;
-                    const label = locale === 'en' ? option.labelEn : option.labelEs;
-
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        className={clsx(styles.pickerCard, active && styles.pickerCardActive)}
-                        onClick={() => {
-                          setSelectedPriceResource(option.id);
-                          setPriceResults({});
-                          setPriceSearchDone(false);
-                        }}
-                      >
-                        <img
-                          src={getItemImageUrl(`T8_${option.api}`)}
-                          alt={label}
-                          className={styles.pickerImg}
-                        />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className={styles.cityNote}>
-                  {dbText.city}: <strong>{selectedPriceCity}</strong>
-                  <span>{dbText.smartCityHint}</span>
-                </div>
-              </div>
-
-              <div className={styles.optionBlock}>
-                <div className={styles.optionLabel}>{dbText.server}</div>
-                <div className={styles.serverPicker}>
-                  {SERVER_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      className={clsx(styles.serverBtn, selectedPriceServer === option.id && styles.serverBtnActive)}
-                      onClick={() => {
-                        setSelectedPriceServer(option.id);
-                        setPriceResults({});
-                        setPriceSearchDone(false);
-                      }}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button className={styles.searchPricesBtn} onClick={searchResourcePrices} disabled={loading}>
-                {loading ? <Download size={16} /> : <Search size={16} />}
-                {loading ? 'LOADING...' : dbText.searchPrices}
-              </button>
-
-              <button
-                className={styles.searchPricesBtn}
-                onClick={fetchArtifactPrices}
-                disabled={artifactLoading}
-                style={{ marginTop: '0.5rem' }}
-              >
-                <img
-                  src={getItemImageUrl('T8_ARTEFACT_2H_KNUCKLES_KEEPER')}
-                  alt=""
-                  style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
-                />
-                {artifactLoading ? 'LOADING...' : (locale === 'es' ? 'TRAER PRECIOS DE ARTEFACTOS' : 'GET ARTIFACT PRICES')}
-              </button>
-
-              {artifactDone && (
-                <div className={styles.resultsBlock} style={{ marginTop: '0.5rem' }}>
-                  <div className={styles.resultsHeader}>
-                    <span className={styles.resultsStatus}>
-                      <Check size={14} />
-                      {locale === 'es' ? 'Precios de artefactos guardados.' : 'Artifact prices saved.'}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {priceSearchDone && (
-                <div className={styles.resultsBlock}>
-                  <div className={styles.resultsHeader}>
-                    <span className={styles.resultsStatus}>
-                      {priceResultRows.length > 0 && <Check size={14} />}
-                      {priceResultRows.length > 0
-                        ? `${dbText.foundPrices} - ${selectedPriceCity}`
-                        : dbText.noPrices}
-                    </span>
-                    {priceResultRows.length > 0 && <span>{priceResultRows.length} entries</span>}
-                  </div>
-
-                  {priceResultRows.length > 0 && (
-                    <div className={styles.resultsList}>
-                      {priceResultRows.map(({ row, value }) => {
-                        const selectedOption = RESOURCE_OPTIONS.find((option) => option.id === selectedPriceResource)!;
-                        const label = locale === 'en' ? selectedOption.labelEn : selectedOption.labelEs;
-                        const itemId = getResourceItemId(row.tier, selectedOption.api);
-
-                        return (
-                          <div key={row.tier} className={styles.resultRow}>
-                            <div className={styles.resultItem}>
-                              <img src={getItemImageUrl(itemId)} alt={`${label} ${row.tier}`} className={styles.resultImg} />
-                              <div>
-                                <div className={styles.resultTier}>{row.tier}</div>
-                                <div className={styles.resultLabel}>{label}</div>
-                              </div>
-                            </div>
-                            <strong>{fmt(value, localeCode)}</strong>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className={styles.modalFooter}>
-              <button className={styles.cancelBtn} onClick={() => setPricesModalOpen(false)}>
-                {dbText.cancel}
-              </button>
-              <button
-                className={styles.updateDbBtn}
-                onClick={updateResourceDatabaseFromResults}
-                disabled={priceResultRows.length === 0 || loading}
-              >
-                <Plus size={16} />
-                {dbText.updateDatabase}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

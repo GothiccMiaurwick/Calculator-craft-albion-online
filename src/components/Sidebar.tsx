@@ -19,6 +19,7 @@ import {
   LangIcon,
   SearchIcon,
   CloseIcon,
+  ShirtIcon,
 } from './Icons';
 import clsx from 'clsx';
 import styles from './Sidebar.module.css';
@@ -30,6 +31,7 @@ const ICON_MAP: Record<string, ReactNode> = {
   Wind: <BootIcon size={18} />,
   Shield: <ShieldIcon size={18} />,
   ShoppingBag: <BagIcon size={18} />,
+  Shirt: <ShirtIcon size={18} />,
 };
 
 const normalizeSearch = (value: string) =>

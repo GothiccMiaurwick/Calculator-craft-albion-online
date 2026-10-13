@@ -316,6 +316,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   botas: 'SHOES',
   secundaria: 'OFF-HAND',
   bolsas: 'BAGS',
+  capas: 'CAPES',
 };
 
 const SUBCATEGORY_LABELS: Record<string, string> = {
@@ -349,6 +350,7 @@ const SUBCATEGORY_LABELS: Record<string, string> = {
   antorcha: 'TORCHES',
   tomos: 'TOMES',
   bolsas: 'BAGS',
+  capas: 'CAPES',
 };
 
 const RESOURCE_LABELS = {
@@ -571,6 +573,7 @@ const ARTIFACT_CATEGORY_LABELS = {
 } as const;
 
 const ITEM_NAME_OVERRIDES_EN: Record<string, string> = {
+  CAPE: 'Cape',
   MAIN_SWORD: 'Broadsword',
   MAIN_SWORD_CRYSTAL: 'Infinity Blade',
   MAIN_AXE: 'Battleaxe',
@@ -804,6 +807,7 @@ const CATEGORY_NAMES_BY_LABEL = {
   BOTAS: 'botas',
   'MANO SECUNDARIA': 'secundaria',
   BOLSAS: 'bolsas',
+  CAPAS: 'capas',
 } as const;
 
 const SUBCATEGORY_NAMES_BY_LABEL = {
@@ -837,6 +841,7 @@ const SUBCATEGORY_NAMES_BY_LABEL = {
   ANTORCHA: 'antorcha',
   TOMOS: 'tomos',
   BOLSAS: 'bolsas',
+  CAPAS: 'capas',
 } as const;
 
 function normalizeText(value: string) {
