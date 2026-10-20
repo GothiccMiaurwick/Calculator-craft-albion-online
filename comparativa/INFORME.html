@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comparativa de herramientas Albion Online — Mochi Craft</title>
+<style>
+:root{color-scheme:dark;--bg:#111318;--panel:#1a1e25;--line:#343a45;--text:#edf0f5;--muted:#a8b0bd;--accent:#e5ae55}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:32px 20px 60px}h1,h2{line-height:1.2}h1{color:var(--accent)}.meta,.muted{color:var(--muted)}section{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:18px 20px;margin:18px 0}table{width:100%;border-collapse:collapse;display:block;overflow-x:auto}th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--accent)}a{color:#9ecbff}.callout{border-left:3px solid var(--accent);padding:8px 14px}code{color:#ffe0a5}
+</style>
+</head>
+<body><main>
+<h1>Comparativa de herramientas de Albion Online</h1>
+<p class="meta">Mochi Craft · Revisión del 19 de octubre de 2026 · Región West (Américas)</p>
+<section><h2>Resumen de medición</h2><p>La primera consulta real al mercado de datos de Albion respondió HTTP 200: 40 IDs × 8 ubicaciones = 320 filas. Había 96 filas (30%) con una orden positiva y timestamp utilizable; 224 no tuvieron orden activa utilizable. Entre las 96 con precio, 5 (5,2%) eran menores a una hora y todas menores a 24 horas.</p><p class="callout">Estas cifras describen una captura puntual de AODP, no el comportamiento de caché de las webs comparadas. La muestra horaria continúa; una consulta posterior falló temporalmente con <code>fetch failed</code>.</p><p><a href="raw/2026-10-19T07-07-35-083Z.json">Abrir datos crudos de la captura</a></p></section>
+<section><h2>Herramientas revisadas</h2><table><thead><tr><th>Herramienta</th><th>Funciones declaradas</th><th>Resultado comparable</th></tr></thead><tbody>
+<tr><td>Mochi Craft</td><td>Calculadora, planificador, precios, flip</td><td>Revisión estática del código; captura AODP separada</td></tr>
+<tr><td><a href="https://www.albioncodex.com/silver/black-market">Albion Codex</a></td><td>Mercado y BM, filtros y timestamps</td><td>Funciones públicas; cotización sincronizada no medida</td></tr>
+<tr><td><a href="https://scanalbion.com/tools/crafting-calculator">ScanAlbion</a></td><td>Calculadora, refinado, BM y precios</td><td>Funciones públicas; no se obtuvo muestra comparable</td></tr>
+<tr><td><a href="https://albionfreemarket.com/crafting">Albion Free Market</a></td><td>Planes, fuentes de precio, foco, RRR y fees</td><td>Funciones públicas; no se midió UI</td></tr>
+<tr><td><a href="https://albionutil.com/en">AlbionUtil</a></td><td>Crafting/planner y costos declarados</td><td>Funciones públicas; cálculo interactivo no medido</td></tr>
+<tr><td><a href="https://albionanalyser.com/">Albion Analyser</a></td><td>Crafting, flip y región declarados</td><td>Landing pública; sin prueba autenticada</td></tr>
+</tbody></table><p>No hay base homogénea para declarar qué herramienta tiene precios más exactos o frescos. El informe separa declaraciones de producto de mediciones.</p></section>
+<section><h2>Hallazgos principales de Mochi Craft</h2><ol><li>La tasa de retorno de ciudad usa 24,8% / 47,9%, valores de ciudad especialista según la referencia consultada; una ciudad genérica suele usar 15,3% / 43,5%. Depende de la estación y bono elegidos.</li><li>El cálculo de lote excluye retornos del primer crafteo y puede sobreestimar costos, especialmente para una unidad.</li><li>El cálculo principal no incorpora automáticamente fee de estación por receta.</li><li>El impuesto de publicar orden y el de venta instantánea deben mostrarse como modos distintos.</li><li>El flip modela compra al ask y venta instantánea al bid, pero no profundidad, liquidez ni probabilidad de ejecución.</li></ol><p>Son observaciones de auditoría, no cambios: no se modificó el código de la aplicación.</p></section>
+<section><h2>Fuentes</h2><ul><li><a href="https://pow.east.albion-online-data.com/api">AODP API</a></li><li><a href="https://wiki.albiononline.com/wiki/Resource_return_rate">Retorno de recursos</a></li><li><a href="https://www.albionledger.net/guides/market-tax">Impuestos de mercado</a></li><li><a href="https://albionfreemarket.com/articles/view/how-crafting-station-fees-are-calculated-in-albion-online">Tarifas de estación</a></li></ul><p><a href="INFORME.md">Leer el informe completo (Markdown)</a></p></section>
+</main></body></html>

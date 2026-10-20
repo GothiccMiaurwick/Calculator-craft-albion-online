@@ -75,7 +75,7 @@
 }
 
 .addPlanBtn {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   border: none;
   color: var(--text);
   padding: 8px 16px;
@@ -236,7 +236,7 @@
 }
 
 .priceServerBtnActive {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
 }
 
@@ -263,7 +263,7 @@
   min-height: 42px;
   border: none;
   border-radius: 12px;
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
   font-size: 0.72rem;
   font-weight: 950;
@@ -575,7 +575,7 @@
   align-items: center;
   gap: 10px;
   border: 1px solid var(--border);
-  background: linear-gradient(180deg, rgba(var(--bg-rgb), 0.92), rgba(var(--surface-rgb), 0.72));
+  background: rgba(var(--surface-rgb), 0.86);
   color: var(--text-muted);
   border-radius: 8px;
   padding: 8px 12px;
@@ -595,7 +595,7 @@
 
 .marketToggleActive {
   color: var(--text);
-  background: linear-gradient(135deg, var(--cyan) 0%, var(--surface) 100%);
+  background: var(--button-primary-bg);
   border-color: rgba(var(--cyan-rgb), 0.78);
   box-shadow: 0 8px 20px rgba(var(--cyan-rgb), 0.24);
 }
@@ -718,7 +718,7 @@
 }
 
 .taxActive {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
   border-color: transparent;
 }
@@ -728,7 +728,7 @@
   margin-top: 12px;
   width: 100%;
   padding: 12px;
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   border: none;
   border-radius: 10px;
   color: var(--text);
@@ -783,7 +783,7 @@
 }
 
 .focusBtnActive {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
   border-color: transparent;
   box-shadow: 0 0 14px rgba(var(--primary-rgb), 0.24);
@@ -885,7 +885,7 @@
 }
 
 .miniPillActive {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
   border-color: transparent;
   box-shadow: 0 8px 18px rgba(var(--primary-rgb), 0.2);
@@ -1088,6 +1088,17 @@
   );
   box-shadow: 0 0 15px rgba(var(--primary-rgb), 0.42);
 }
+
+:global(html.theme-sakura) .matBlock,
+:global(html.theme-sakura) .statCard,
+:global(html.theme-sakura) .itemImgHeader { background: var(--surface); }
+:global(html.theme-sakura) .matBlock:hover { background: var(--surface-2); }
+:global(html.theme-sakura) .statCard::before { content: none; }
+:global(html.theme-sakura) .slider { background: var(--surface-2); }
+:global(html.theme-sakura) .slider::-webkit-slider-thumb,
+:global(html.theme-sakura) .slider::-moz-range-thumb { background: var(--primary); }
+:global(html.theme-sakura) .marginGreen { background: var(--green); }
+:global(html.theme-sakura) .marginRed { background: var(--red); }
 
 /* --- Optimizer Sections --- */
 .optSection {
@@ -1341,7 +1352,7 @@
 }
 
 .btnRecalcular {
-  background: var(--primary);
+  background: var(--button-primary-bg);
   color: var(--text);
   border: none;
   padding: 6px 14px;

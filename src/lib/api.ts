@@ -71,11 +71,8 @@ export interface HistoryEntry {
 }
 
 export function formatPriceAge(timestamp: string | undefined, locale: 'es' | 'en') {
-  if (!timestamp) return locale === 'es' ? 'sin fecha de API' : 'no API timestamp';
-  const updatedAt = new Date(timestamp).getTime();
-  if (!Number.isFinite(updatedAt) || updatedAt < Date.UTC(2000, 0, 1)) {
-    return locale === 'es' ? 'sin fecha de API' : 'no API timestamp';
-  }
+  const updatedAt = parseMarketTimestamp(timestamp);
+  if (updatedAt === null || updatedAt > Date.now() + 5 * 60_000) return locale === 'es' ? 'Sin datos' : 'No data';
 
   const elapsedMinutes = Math.max(0, Math.floor((Date.now() - updatedAt) / 60_000));
   if (elapsedMinutes < 1) return locale === 'es' ? 'hace menos de 1 min' : 'less than 1 min ago';
@@ -86,6 +83,26 @@ export function formatPriceAge(timestamp: string | undefined, locale: 'es' | 'en
 
   const elapsedDays = Math.floor(elapsedHours / 24);
   return locale === 'es' ? `hace ${elapsedDays} d` : `${elapsedDays} d ago`;
+}
+
+/** Albion Data timestamps without an offset are UTC, not local browser time. */
+export function parseMarketTimestamp(timestamp?: string): number | null {
+  if (!timestamp || !timestamp.trim()) return null;
+  const value = timestamp.trim();
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const parsed = new Date(hasTimezone ? value : `${value}Z`).getTime();
+  return Number.isFinite(parsed) && parsed >= Date.UTC(2000, 0, 1) ? parsed : null;
+}
+
+export type PriceFreshness = 'fresh' | 'aging' | 'stale' | 'missing';
+
+export function getPriceFreshness(timestamp?: string, now = Date.now()): PriceFreshness {
+  const updatedAt = parseMarketTimestamp(timestamp);
+  if (updatedAt === null || updatedAt > now + 5 * 60_000) return 'missing';
+  const age = Math.max(0, now - updatedAt);
+  if (age <= 30 * 60_000) return 'fresh';
+  if (age <= 6 * 60 * 60_000) return 'aging';
+  return 'stale';
 }
 
 export async function fetchHistoryPrices(
@@ -166,6 +183,25 @@ function findMaterialArray(obj: unknown): ApiMaterialCandidate[] | null {
   return null;
 }
 
+function findRecipeMaterials(data: unknown, itemId: string): ApiMaterialCandidate[] | null {
+  if (!isRecord(data)) return findMaterialArray(data);
+
+  const enchant = Number(normalizeId(itemId).match(/@([1-4])$/)?.[1] ?? 0);
+  const enchantments = isRecord(data.enchantments) ? data.enchantments.enchantments : null;
+  const selectedEnchantment = Array.isArray(enchantments)
+    ? enchantments.find((entry) => isRecord(entry) && Number(entry.enchantmentLevel) === enchant)
+    : null;
+  const requirements = enchant > 0 && isRecord(selectedEnchantment)
+    ? selectedEnchantment.craftingRequirements
+    : data.craftingRequirements;
+
+  if (isRecord(requirements) && Array.isArray(requirements.craftResourceList)) {
+    return requirements.craftResourceList.filter(isMaterialCandidate);
+  }
+
+  return findMaterialArray(data);
+}
+
 function contextualizeMaterialId(craftedItemId: string, materialId: string) {
   const normalizedMaterialId = normalizeId(materialId);
   const isFavorToken = normalizedMaterialId.includes('ARTEFACT_TOKEN_FAVOR_');
@@ -185,21 +221,12 @@ export async function fetchItemMaterials(itemId: string) {
   const canonicalMaterials = getFallbackRecipe(itemId);
   
   try {
-    // MANDATORY LOG
-    console.log("ITEM ID:", itemId);
-
-    const res = await fetch(`/api/proxy/recipe?itemId=${itemId}`);
+    const res = await fetch(`/api/proxy/recipe?itemId=${encodeURIComponent(itemId)}`);
     if (res.ok) {
       const data = await res.json();
-      
-      // MANDATORY LOG
-      console.log("API RESULT:", data);
-
-      // EXHAUSTIVE EXTRACTION
-      const apiMaterials = findMaterialArray(data);
+      const apiMaterials = findRecipeMaterials(data, itemId);
 
       if (apiMaterials && Array.isArray(apiMaterials)) {
-        // STRICT VALIDATION
         materials = apiMaterials
           .filter(isMaterialCandidate)
           .map((m) => {
@@ -218,10 +245,7 @@ export async function fetchItemMaterials(itemId: string) {
     console.error("Fetch materials error (API failed):", e);
   }
 
-  // The Albion recipe endpoint is inconsistent for some enchanted tiers
-  // (for example two-handed staffs can lose their 12-unit secondary material).
-  // Use the local canonical recipe whenever it can describe the item.
-  if (canonicalMaterials.length > 0) {
+  if (!materials?.length && canonicalMaterials.length > 0) {
     fallbackUsed = true;
     materials = canonicalMaterials;
   } else if (!materials || materials.length === 0) {
@@ -229,9 +253,7 @@ export async function fetchItemMaterials(itemId: string) {
     materials = canonicalMaterials;
   }
 
-  // MANDATORY LOGS
-  console.log("USING FALLBACK:", fallbackUsed);
-  console.log("FINAL MATERIALS:", materials);
+  if (fallbackUsed) console.info(`Using local recipe fallback for ${itemId}`);
 
   return materials;
 }

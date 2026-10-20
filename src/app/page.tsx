@@ -7,6 +7,7 @@ import { CATEGORIES, TreeItem } from '@/lib/items';
 import Calculator from '@/components/Calculator';
 import Planner from '@/components/Planner';
 import SpecialtyTools from '@/components/SpecialtyTools';
+import Flipper from '@/components/Flipper';
 import { CalcIcon, FlameIcon, SparkleIcon, ChefIcon, SearchIcon, CloseIcon } from '@/components/Icons';
 import styles from './page.module.css';
 
@@ -24,7 +25,14 @@ const normalizeSearch = (value: string) =>
 function getSavedTalleres(): SavedTaller[] {
   if (typeof window === 'undefined') return [];
   try {
-    return JSON.parse(localStorage.getItem(SAVED_TALLERES_KEY) || '[]');
+    const saved: unknown = JSON.parse(localStorage.getItem(SAVED_TALLERES_KEY) || '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved.filter((entry): entry is SavedTaller => Boolean(
+      entry && typeof entry === 'object'
+      && typeof entry.id === 'string'
+      && typeof entry.name === 'string'
+      && typeof entry.date === 'string'
+    ));
   } catch { return []; }
 }
 
@@ -95,6 +103,10 @@ export default function Home() {
     return <Planner />;
   }
 
+  if (currentView === 'flipper') {
+    return <Flipper />;
+  }
+
   if (currentView === 'refiner' || currentView === 'enchanter' || currentView === 'cooking') {
     return <SpecialtyTools view={currentView} />;
   }
@@ -157,6 +169,9 @@ export default function Home() {
         <div className={styles.btnRow}>
           <button className={styles.btnPrimary} onClick={() => setCurrentView('calculator')}>
             <CalcIcon size={18} /> {t(locale, 'calculator')}
+          </button>
+          <button className={styles.btnSecondary} onClick={() => setCurrentView('flipper')}>
+            <span aria-hidden="true">↗</span> {locale === 'es' ? 'FLIPPING BM' : 'BM FLIPPING'}
           </button>
           <button className={styles.btnSecondary} onClick={() => setCurrentView('refiner')}>
             <FlameIcon size={18} /> {t(locale, 'refiner')}

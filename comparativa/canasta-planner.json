@@ -1,0 +1,33 @@
+{
+  "server": "west",
+  "region": "Americas (West)",
+  "runCount": 100,
+  "quality": 1,
+  "materialPurchaseCity": "Bridgewatch",
+  "craftCity": "Bridgewatch",
+  "premium": true,
+  "saleExecution": "instant sell to an existing buy order; no sell-order setup fee",
+  "stationFeeSilverPer100Nutrition": null,
+  "rrrScenarios": [
+    { "name": "city base", "manualRatePct": 24.8, "focus": false },
+    { "name": "city + focus", "manualRatePct": 47.9, "focus": true },
+    { "name": "hideout Q1 power1", "manualRatePct": 1, "focus": false },
+    { "name": "hideout Q1 power1 + focus", "manualRatePct": 37.5, "focus": true }
+  ],
+  "items": [
+    { "item_id": "T4_MAIN_SWORD", "destination": "Black Market" },
+    { "item_id": "T4_2H_DUALAXE_KEEPER", "destination": "Black Market" },
+    { "item_id": "T4_ARMOR_PLATE_SET1@1", "destination": "Martlock" },
+    { "item_id": "T5_BAG", "destination": "Martlock" },
+    { "item_id": "T5_CAPE@1", "destination": "Black Market" },
+    { "item_id": "T6_BAG@2", "destination": "Martlock" },
+    { "item_id": "T6_2H_DUALAXE_KEEPER@2", "destination": "Black Market" },
+    { "item_id": "T7_ARMOR_PLATE_SET1", "destination": "Martlock" },
+    { "item_id": "T7_2H_DUALAXE_KEEPER@3", "destination": "Black Market" },
+    { "item_id": "T8_CAPE", "destination": "Martlock" },
+    { "item_id": "T8_ARMOR_PLATE_SET1@2", "destination": "Martlock" },
+    { "item_id": "T8_2H_DUALAXE_KEEPER@2", "destination": "Black Market" }
+  ],
+  "priceFields": "Use sell_price_min to source materials bought instantly, and buy_price_max for product proceeds from an instant sale. Keep the price timestamps and do not replace zero/missing prices with estimates.",
+  "limitations": "Station rate is left null because station owner/rate is live and not exposed by AODP; calculate fee only after recording it in-game. This basket is a prepared template, not a measured planner result."
+}

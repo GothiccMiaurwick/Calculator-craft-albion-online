@@ -1,0 +1,19 @@
+{
+  "instructions": "Rellena solo con una lectura/captura real, en la misma región y dentro de una ventana de tiempo corta. Deja null si la página no publica la marca de tiempo. No copies datos estimados como si fueran observados.",
+  "observations": [
+    {
+      "page": "Albion Codex",
+      "url": "https://www.albioncodex.com/silver/market",
+      "capturedAt": null,
+      "server": "west",
+      "item_id": "T4_MAIN_SWORD",
+      "city": "Bridgewatch",
+      "quality": 1,
+      "priceBasis": "sell_price_min | buy_price_max | average; specify",
+      "price": null,
+      "updatedAt": null,
+      "screenshot": null,
+      "notes": ""
+    }
+  ]
+}

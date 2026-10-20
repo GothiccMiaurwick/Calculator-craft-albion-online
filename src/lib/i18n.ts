@@ -25,6 +25,7 @@ type TranslationKey =
   | 'mochi'
   | 'midnight'
   | 'matcha'
+  | 'sakura'
   | 'chooseItemToCraft'
   | 'pleaseSelectItemToCraft'
   | 'synced'
@@ -127,6 +128,7 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     mochi: 'Mochi',
     midnight: 'Oscuro',
     matcha: 'Matcha',
+    sakura: 'Cerezo',
     chooseItemToCraft: 'ELIGE UN ITEM PARA CRAFTEAR',
     pleaseSelectItemToCraft: 'SELECCIONA UN ITEM PARA CRAFTEAR',
     synced: 'SYNCED',
@@ -228,6 +230,7 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     mochi: 'Mochi',
     midnight: 'Midnight',
     matcha: 'Matcha',
+    sakura: 'Sakura',
     chooseItemToCraft: 'CHOOSE AN ITEM TO CRAFT',
     pleaseSelectItemToCraft: 'PLEASE SELECT AN ITEM TO CRAFT',
     synced: 'SYNCED',

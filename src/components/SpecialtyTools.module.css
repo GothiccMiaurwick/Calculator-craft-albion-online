@@ -117,11 +117,13 @@
 
 .segmented button:hover,
 .segmented .activeSegment {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
   border-color: rgba(var(--primary-rgb), 0.58);
   transform: translateY(-1px);
 }
+
+.segmented button:hover { filter: brightness(0.96); }
 
 .grid {
   display: grid;
@@ -200,6 +202,10 @@
   background: linear-gradient(135deg, rgba(var(--surface-rgb), 0.78), rgba(var(--bg-rgb), 0.94));
   border: 1px solid rgba(var(--primary-rgb), 0.25);
 }
+
+:global(html.theme-sakura) .page { background: var(--bg); }
+:global(html.theme-sakura) .headerIcon { background: var(--button-primary-bg); }
+:global(html.theme-sakura) .metric { background: var(--surface); }
 
 .metric span {
   color: var(--text-muted);

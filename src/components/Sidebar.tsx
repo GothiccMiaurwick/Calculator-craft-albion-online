@@ -191,6 +191,13 @@ export default function Sidebar() {
           {t(locale, 'calculator')}
         </button>
         <button
+          className={clsx(styles.tab, currentView === 'flipper' && styles.tabActive)}
+          onClick={() => navigateTo('flipper')}
+          title={locale === 'es' ? 'Flipping al Mercado Negro' : 'Black Market flipping'}
+        >
+          {locale === 'es' ? 'FLIP BM' : 'BM FLIP'}
+        </button>
+        <button
           className={clsx(styles.tab, currentView === 'planner' && styles.tabActive)}
           onClick={() => navigateTo('planner')}
         >
@@ -205,7 +212,7 @@ export default function Sidebar() {
             className={styles.searchInput}
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder={searchPlaceholder}
+            placeholder={selectedTreeItem ? '' : searchPlaceholder}
           />
           {searchQuery && (
             <button
@@ -261,34 +268,38 @@ export default function Sidebar() {
                 <span className={styles.catArrow}>{isExpanded ? 'v' : '>'}</span>
               </button>
 
-              {isExpanded && cat.subcategories.map((sub: Subcategory) => {
-                const isSubExpanded = expandedSub === sub.id;
-                return (
-                  <div key={sub.id} className={styles.subWrapper}>
-                    <button
-                      type="button"
-                      className={clsx(styles.subRow, isSubExpanded && styles.subRowActive)}
-                      onClick={() => toggleSub(sub.id)}
-                      aria-expanded={isSubExpanded}
-                    >
-                      <span>{getSubcategoryName(sub, locale)}</span>
-                      <span className={styles.catArrow}>{isSubExpanded ? 'v' : '>'}</span>
-                    </button>
+              {isExpanded && (
+                <div className={styles.subcategoryList}>
+                  {cat.subcategories.map((sub: Subcategory) => {
+                    const isSubExpanded = expandedSub === sub.id;
+                    return (
+                      <div key={sub.id} className={styles.subWrapper}>
+                        <button
+                          type="button"
+                          className={clsx(styles.subRow, isSubExpanded && styles.subRowActive)}
+                          onClick={() => toggleSub(sub.id)}
+                          aria-expanded={isSubExpanded}
+                        >
+                          <span>{getSubcategoryName(sub, locale)}</span>
+                          <span className={styles.catArrow}>{isSubExpanded ? 'v' : '>'}</span>
+                        </button>
 
-                    {isSubExpanded && sub.items.map((item: TreeItem) => (
-                      <button
-                        type="button"
-                        key={item.id}
-                        className={clsx(styles.itemRow, selectedTreeItem?.id === item.id && styles.itemRowActive)}
-                        onClick={() => selectItem(item)}
-                        aria-current={selectedTreeItem?.id === item.id ? 'page' : undefined}
-                      >
-                        {getTreeItemName(item, locale)}
-                      </button>
-                    ))}
-                  </div>
-                );
-              })}
+                        {isSubExpanded && sub.items.map((item: TreeItem) => (
+                          <button
+                            type="button"
+                            key={item.id}
+                            className={clsx(styles.itemRow, selectedTreeItem?.id === item.id && styles.itemRowActive)}
+                            onClick={() => selectItem(item)}
+                            aria-current={selectedTreeItem?.id === item.id ? 'page' : undefined}
+                          >
+                            {getTreeItemName(item, locale)}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })}
@@ -340,10 +351,10 @@ export default function Sidebar() {
                 <span>{t(locale, 'theme')}</span>
               </div>
               <div className={styles.themeRow}>
-                {(['mochi', 'midnight', 'matcha'] as const).map((tName) => (
+                {(['mochi', 'midnight', 'matcha', 'sakura'] as const).map((tName) => (
                   <button
                     key={tName}
-                    className={clsx(styles.themeBtn, theme === tName && styles.themeBtnActive)}
+                    className={clsx(styles.themeBtn, theme === tName && styles.themeBtnActive, tName === 'sakura' && 'btn-sakura')}
                     onClick={() => setTheme(tName)}
                   >
                     <span className={styles.themeSwatch} data-theme={tName} />

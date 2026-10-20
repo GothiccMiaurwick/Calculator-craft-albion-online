@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { nanoid } from 'nanoid';
-import { AlbionItem, TreeItem, Server } from '@/lib/items';
+import { AlbionItem, CATEGORIES, TreeItem, Server } from '@/lib/items';
 import { getFallbackRecipe } from '@/lib/fallbacks';
 import type { Locale } from '@/lib/i18n';
 
@@ -21,6 +21,7 @@ export interface PlannerItem {
   enchant: number;
   salePriceSnapshot: number;
   returnRate: number;
+  craftingLocation: 'city' | 'hideout';
   useFocus: boolean;
   blackMarket: boolean;
   taxRate: number;
@@ -28,6 +29,8 @@ export interface PlannerItem {
   materialPricesSnapshot: PlannerPriceSnapshot;
   isDone: boolean;
 }
+
+const ALL_TREE_ITEMS = CATEGORIES.flatMap((category) => category.subcategories.flatMap((subcategory) => subcategory.items));
 
 type QualityPriceMap = Partial<Record<1 | 2 | 3 | 4 | 5, number>>;
 
@@ -51,7 +54,7 @@ interface CalculatorPreferences {
   locale: Locale;
 }
 
-export type AppView = 'calculator' | 'planner' | 'refiner' | 'enchanter' | 'cooking';
+export type AppView = 'calculator' | 'planner' | 'flipper' | 'refiner' | 'enchanter' | 'cooking';
 
 export type ResourceRow = {
   tier: string;
@@ -87,6 +90,59 @@ function readStoredValue<T>(key: string, fallback: T): T {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizePriceRecord(value: unknown): Record<string, number> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, price]) => (
+    typeof price === 'number' && Number.isFinite(price) && price >= 0
+  ))) as Record<string, number>;
+}
+
+function normalizeResources(value: unknown): ResourceRow[] {
+  if (!Array.isArray(value)) return INITIAL_RESOURCES;
+  const rows = value.filter((entry): entry is ResourceRow => (
+    isRecord(entry)
+    && typeof entry.tier === 'string'
+    && /^T[4-8]\.[0-4]$/.test(entry.tier)
+    && ['tela', 'lingote', 'tablas', 'cuero'].every((key) => (
+      typeof entry[key] === 'number' && Number.isFinite(entry[key]) && (entry[key] as number) >= 0
+    ))
+  ));
+  return rows.length > 0 ? rows : INITIAL_RESOURCES;
+}
+
+function normalizeCalculatorPreferences(value: unknown): CalculatorPreferences {
+  const stored = isRecord(value) ? value : {};
+  const validNumber = (key: string, fallback: number, min: number, max: number) => {
+    const candidate = stored[key];
+    return typeof candidate === 'number' && Number.isFinite(candidate)
+      ? Math.min(max, Math.max(min, candidate))
+      : fallback;
+  };
+  const validBoolean = (key: string, fallback: boolean) => (
+    typeof stored[key] === 'boolean' ? stored[key] as boolean : fallback
+  );
+
+  return {
+    tax: validNumber('tax', INITIAL_CALCULATOR_PREFERENCES.tax, 0, 100),
+    usePremium: validBoolean('usePremium', INITIAL_CALCULATOR_PREFERENCES.usePremium),
+    returnRate: validNumber('returnRate', INITIAL_CALCULATOR_PREFERENCES.returnRate, 0, 100),
+    returnRateMode: ['city', 'cityFocus', 'hideout'].includes(String(stored.returnRateMode))
+      ? stored.returnRateMode as CalculatorPreferences['returnRateMode']
+      : INITIAL_CALCULATOR_PREFERENCES.returnRateMode,
+    hideoutQuality: validNumber('hideoutQuality', INITIAL_CALCULATOR_PREFERENCES.hideoutQuality, 1, 6),
+    hideoutPower: validNumber('hideoutPower', INITIAL_CALCULATOR_PREFERENCES.hideoutPower, 1, 9),
+    hideoutFocus: validBoolean('hideoutFocus', INITIAL_CALCULATOR_PREFERENCES.hideoutFocus),
+    dailyBonus: validNumber('dailyBonus', INITIAL_CALCULATOR_PREFERENCES.dailyBonus, 0, 100),
+    useFocus: validBoolean('useFocus', INITIAL_CALCULATOR_PREFERENCES.useFocus),
+    blackMarket: validBoolean('blackMarket', INITIAL_CALCULATOR_PREFERENCES.blackMarket),
+    locale: stored.locale === 'en' ? 'en' : 'es',
+  };
+}
+
 function normalizePlannerItems(items: unknown): PlannerItem[] {
   if (!Array.isArray(items)) return [];
 
@@ -106,6 +162,7 @@ function normalizePlannerItems(items: unknown): PlannerItem[] {
         quantity: Number.isFinite(item.quantity) && item.quantity > 0 ? item.quantity : 1,
         salePriceSnapshot: Number.isFinite(item.salePriceSnapshot) ? item.salePriceSnapshot : 0,
         returnRate: Number.isFinite(item.returnRate) ? item.returnRate : 24.8,
+        craftingLocation: item.craftingLocation === 'hideout' ? 'hideout' : 'city',
         useFocus: Boolean(item.useFocus),
         blackMarket: Boolean(item.blackMarket),
         taxRate: Number.isFinite(item.taxRate) ? item.taxRate : 6.5,
@@ -231,14 +288,25 @@ function findStoredJournal(stored: JournalType[], canonical: JournalType, canoni
   }) ?? stored[canonicalIndex];
 }
 
-function normalizeJournals(stored: JournalType[]): JournalType[] {
-  if (!Array.isArray(stored)) return INITIAL_JOURNALS;
+function normalizeJournals(value: unknown): JournalType[] {
+  if (!Array.isArray(value)) return INITIAL_JOURNALS;
+  const stored = value.filter((entry): entry is JournalType => (
+    isRecord(entry)
+    && typeof entry.name === 'string'
+    && typeof entry.subtitle === 'string'
+    && Array.isArray(entry.rows)
+  ));
 
   return INITIAL_JOURNALS.map((canonical, index) => {
     const storedMatch = findStoredJournal(stored, canonical, index);
+    const rows = storedMatch?.rows.filter((row) => (
+      row && typeof row.tier === 'string'
+      && typeof row.buy === 'number' && Number.isFinite(row.buy) && row.buy >= 0
+      && typeof row.sell === 'number' && Number.isFinite(row.sell) && row.sell >= 0
+    ));
     return {
       ...canonical,
-      rows: storedMatch?.rows ?? canonical.rows,
+      rows: rows?.length ? rows : canonical.rows,
     };
   });
 }
@@ -325,7 +393,12 @@ const AppContext = createContext<AppContextType>({
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [selectedItem, setSelectedItem] = useState<AlbionItem | null>(null);
-  const [selectedTreeItem, setSelectedTreeItem] = useState<TreeItem | null>(null);
+  const selectedTreeItem = selectedItem
+    ? ALL_TREE_ITEMS.find((item) => item.id === selectedItem.baseId) ?? null
+    : null;
+  const setSelectedTreeItem = useCallback((item: TreeItem | null) => {
+    setSelectedItem(item?.tiers[4]?.[0] ?? null);
+  }, []);
   const [server, setServer] = useState<Server>('west');
   const [currentView, setCurrentView] = useState<AppView>('calculator');
   const [plannerItems, setPlannerItems] = useState<PlannerItem[]>([]);
@@ -345,22 +418,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setPlannerItems(normalizePlannerItems(readStoredValue(STORAGE_KEYS.planner, [] as PlannerItem[])));
-    setResources(readStoredValue(STORAGE_KEYS.resources, INITIAL_RESOURCES));
+    setResources(normalizeResources(readStoredValue(STORAGE_KEYS.resources, INITIAL_RESOURCES)));
     setJournals(normalizeJournals(readStoredValue(STORAGE_KEYS.journals, INITIAL_JOURNALS)));
-    setArtifactPrices(readStoredValue(STORAGE_KEYS.artifacts, {}));
-    setSpecs(readStoredValue(STORAGE_KEYS.specs, {}));
-    setCalculatorPreferences({
-      ...INITIAL_CALCULATOR_PREFERENCES,
-      ...readStoredValue(STORAGE_KEYS.calculatorPrefs, INITIAL_CALCULATOR_PREFERENCES),
-    });
-    setSidebarCollapsed(readStoredValue(STORAGE_KEYS.sidebarCollapsed, false));
-    setTheme(readStoredValue('theme', 'mochi'));
-    setAllMarketPrices(readStoredValue(MARKET_PRICES_KEY, {}));
-    setMarketPriceMetadata(readStoredValue('albion_market_price_metadata_v1', {}));
+    setArtifactPrices(normalizePriceRecord(readStoredValue(STORAGE_KEYS.artifacts, {})));
+    setSpecs(normalizePriceRecord(readStoredValue(STORAGE_KEYS.specs, {})));
+    setCalculatorPreferences(normalizeCalculatorPreferences(readStoredValue(STORAGE_KEYS.calculatorPrefs, INITIAL_CALCULATOR_PREFERENCES)));
+    setSidebarCollapsed(readStoredValue<boolean>(STORAGE_KEYS.sidebarCollapsed, false) === true);
+    const storedTheme: unknown = readStoredValue('theme', 'mochi');
+    setTheme(typeof storedTheme === 'string' && ['mochi', 'midnight', 'matcha', 'sakura'].includes(storedTheme) ? storedTheme : 'mochi');
+    setAllMarketPrices(normalizePriceRecord(readStoredValue(MARKET_PRICES_KEY, {})));
+    const storedMetadata = readStoredValue<unknown>('albion_market_price_metadata_v1', {});
+    setMarketPriceMetadata(isRecord(storedMetadata) ? storedMetadata as Record<string, MarketPriceMetadata> : {});
     
     const manualData = readStoredValue('albion_calculator_manual_data_v2_albion_printer_match', { overrides: {}, sellPrices: {} });
-    setItemOverrides(manualData.overrides || {});
-    setAllManualSellPrices(manualData.sellPrices || {});
+    setItemOverrides(isRecord(manualData.overrides)
+      ? Object.fromEntries(Object.entries(manualData.overrides).map(([id, prices]) => [id, normalizePriceRecord(prices)]))
+      : {});
+    setAllManualSellPrices(normalizePriceRecord(manualData.sellPrices));
 
     setHasHydratedStorage(true);
   }, []);

@@ -12,6 +12,11 @@
 
 # testing
 /coverage
+/playwright-report/
+/test-results/
+/.playwright-browsers/
+/.playwright-temp/
+/tests/.tmp/
 
 # next.js
 /.next/
@@ -35,6 +40,9 @@ yarn-error.log*
 
 # vercel
 .vercel
+/.vercel-cli-local/
+/.vercel-cli-roaming/
+/.npm-deploy-cache/
 
 # typescript
 *.tsbuildinfo

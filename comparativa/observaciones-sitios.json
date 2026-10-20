@@ -1,0 +1,64 @@
+{
+  "observedAt": "2026-10-19",
+  "serverForComparison": "west / Americas",
+  "method": "Read-only public page text/crawl. No account login, form submission, or market transaction. Interactive controls were not changed; feature descriptions below are vendor-published claims, not independently price-tested results.",
+  "sites": [
+    {
+      "name": "Mochi Craft (this repository)",
+      "url": "https://mochi-craft.vercel.app/",
+      "state": "Repository inspected; live deployment UI/API not instrumented in this run.",
+      "source": "Code routes price/history requests to the regional AODP API; West is the initial server. It stores price maps locally and requests with no-store.",
+      "features": ["crafting", "refining", "enchanting", "cooking", "flips", "black market pricing", "multi-item planner", "journals", "city/HO return-rate options", "focus", "price age labels", "category best-craft list", "local saved planner data"],
+      "knownCodeLimits": ["No per-item station usage fee in crafting profit", "main calculator uses combined sell-order tax rates 6.5/10.5 without explicit sale-execution mode", "journal prices are seeded/manual rather than AODP quotes", "planner row tax and calculator global tax can diverge", "RRR city mode assumes bonus-city values" ]
+    },
+    {
+      "name": "Albion Codex — Black Market / Market Browser",
+      "url": "https://www.albioncodex.com/silver/black-market",
+      "state": "Page reachable; extracted live UI shell, no items returned with its default filters in the read-only crawl.",
+      "source": "Page says it combines AODP and Codex Client readings and shows the fresher source; distinguishes live orders and traded averages.",
+      "features": ["crafting", "refining", "Royal-to-BM flips", "BM craft/flip board", "session planner", "focus/spec sync", "server selection", "quality/tier/enchantment filters", "timestamps/freshness and source badges", "watchlist"],
+      "vendorClaims": ["AODP + Codex capture network", "shows freshness", "uses BM buy orders and separate average/live-order modes"],
+      "priceMeasurement": "Not compared item by item in this run."
+    },
+    {
+      "name": "ScanAlbion — Crafting Calculator",
+      "url": "https://scanalbion.com/tools/crafting-calculator",
+      "state": "Page reachable; text shows server selection, update prices, and market command center.",
+      "source": "Page identifies AODP and advertises a crowdsourced NATS order-book stream across three regions.",
+      "features": ["crafting/focus ROI", "refining", "food/potions", "multi-city price checker", "BM scanner/flips", "journal fill claims", "server selection", "market refresh control"],
+      "vendorClaims": ["real-time NATS", "8,600+ tracked items", "Europe real-time feed at page capture"],
+      "priceMeasurement": "No values/timestamps captured for the 40-item sample; claims are unverified."
+    },
+    {
+      "name": "Albion Free Market — Crafting/Refining and Flipper",
+      "url": "https://albionfreemarket.com/crafting",
+      "state": "Page reachable; detailed tool description and price-source choices visible.",
+      "source": "AODP; site also describes AFM client/private uploads and logged-in EMV/portfolio data.",
+      "features": ["craft/refine", "multi-item plans", "journals/consumables", "focus/specs", "hideout/daily bonus", "station fees", "quality/reroll routes", "transport/shopping lists", "BM flip", "save/clone/history", "multiple price bases"],
+      "vendorClaims": ["AODP prices", "client uploads may contribute public or private data"],
+      "priceMeasurement": "Interactive basket not submitted; no comparative prices captured."
+    },
+    {
+      "name": "AlbionUtil",
+      "url": "https://albionutil.com/en",
+      "state": "Page reachable; crafting planner, materials/journals/focus/station fee copy visible.",
+      "source": "Page credits Albion Data Project.",
+      "features": ["crafting", "multi-item session planner", "journals", "focus/specs", "station/extra fees", "market taxes", "BM price mode", "saved sync"],
+      "vendorClaims": ["Premium and tax calculations; automatic RRR"],
+      "priceMeasurement": "No item quote timestamps or benchmark basket captured. The marketing copy labels 4/8% as setup fee and 2.5% as sales tax, opposite the independently published current fee breakdown; the running calculator must be checked manually before judging its formula."
+    },
+    {
+      "name": "Albion Analyser",
+      "url": "https://albionanalyser.com/",
+      "state": "Page reachable; landing-page content visible.",
+      "source": "Page says AODP plus optional private scans.",
+      "features": ["crafting advisor", "city-to-city flipping", "farming advisor", "server selection", "item/tier/enchantment/quality filters", "trade tracking"],
+      "vendorClaims": ["real-time data updates"],
+      "priceMeasurement": "Login/account required for some workflows; no login attempted, no item price or timestamp measured."
+    }
+  ],
+  "notReviewed": [
+    { "name": "Albion Online Tools item query supplied by user", "url": "https://albiononlinetools.com/economy/item.php?itemPrice=T4_ARMOR_LEATHER_SET2%402&server=west", "state": "Direct item URL not accessible to the research browser; public home/changelog indexed, but item query and interactive price could not be verified." },
+    { "name": "Albion Analyser / other pages requiring user login", "state": "No account/login was used; any gated feature remains untested." }
+  ]
+}

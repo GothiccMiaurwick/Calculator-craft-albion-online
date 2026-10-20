@@ -1,5 +1,14 @@
 :root {
   --sidebar-w: 270px;
+  --radius: 4px;
+  --radius-sm: 3px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --radius-input: var(--radius);
+  --button-primary-bg: var(--primary);
+  --button-positive-bg: var(--green);
+  --button-hover-filter: brightness(0.96);
+  --button-base-bg: var(--surface);
 }
 
 /* ═══════════ Theme: Mochi (default) ═══════════ */
@@ -99,7 +108,58 @@
   --bg-bottom: #e8edd4;
 }
 
+.theme-sakura {
+  --bg: #f4f8f1;
+  --bg-rgb: 244, 248, 241;
+  --surface-base: #fffdfd;
+  --surface: var(--surface-base);
+  --surface-rgb: 255, 253, 253;
+  --surface-alt: #fae8ee;
+  --surface-2: var(--surface-alt);
+  --surface-3: #fff7f8;
+  --surface-3-rgb: 255, 247, 248;
+  --active-cat: #f4b8c8;
+  --accent: #e88aa5;
+  --accent-soft: #f4b8c8;
+  --accent-dark: #9e4a63;
+  --primary: var(--accent-dark);
+  --primary-rgb: 158, 74, 99;
+  --button-primary-bg: var(--accent);
+  --button-base-bg: var(--surface-base);
+  --text-primary: #4a2f24;
+  --text-secondary: #765844;
+  --text-on-accent: var(--text-primary);
+  --success-text: #315c3b;
+  --danger-text: #8e344c;
+  --warning-text: #805323;
+  --success-surface: #eaf1e6;
+  --danger-surface: #f9e5e9;
+  --cyan: #6f5545;
+  --cyan-rgb: 111, 85, 69;
+  --gradient: var(--primary);
+  --text: var(--text-primary);
+  --text-rgb: 74, 47, 36;
+  --text-muted: var(--text-secondary);
+  --text-dim: #6f5545;
+  --border: rgba(107, 74, 58, 0.22);
+  --red: var(--danger-text);
+  --red-rgb: 142, 52, 76;
+  --green: var(--success-text);
+  --green-rgb: 49, 92, 59;
+  --green-dim: #315c3b;
+  --orange: var(--warning-text);
+  --focus-ring: 0 0 0 2px rgba(232, 138, 165, 0.26);
+  --bg-glow: transparent;
+  --bg-top: #f4f8f1;
+  --bg-bottom: #f4f8f1;
+}
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* Shared compact corner treatment; retain circles and switch-shaped controls. */
+:where(*):not(html):not(body):not(#__next):not(.app-layout):not(.main-content):not([class*="avatar" i]):not([class*="toggle" i]):not([class*="statusdot" i]):not([class*="dot" i]):not([class*="circle" i]):not([class*="logo" i]) {
+  border-radius: var(--radius) !important;
+}
 
 html, body {
   background: var(--bg);
@@ -114,25 +174,207 @@ html, body {
   width: 100%;
 }
 
+html.theme-sakura,
+html.theme-sakura body {
+  background: #f4f8f1 !important;
+  background-image: none !important;
+}
+
 button,
 input,
 select,
 textarea {
   font: inherit;
+  border-radius: var(--radius-input);
+}
+
+html.theme-sakura::before {
+  content: '';
+  position: fixed;
+  top: -48px;
+  right: -22px;
+  width: 240px;
+  height: 190px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.18;
+  border-right: 2px solid #8b6b55;
+  border-bottom: 2px solid #8b6b55;
+  border-radius: 0 0 88% 0;
+  transform: rotate(-12deg);
+}
+
+html.theme-sakura::after,
+html.theme-sakura body::before,
+html.theme-sakura body::after {
+  content: '✿';
+  position: fixed;
+  z-index: 0;
+  pointer-events: none;
+  color: rgba(232, 138, 165, 0.24);
+  font-size: 24px;
+  text-shadow: -56px 42px 0 rgba(244, 184, 200, 0.58);
+}
+
+html.theme-sakura::after {
+  top: 26px;
+  right: 48px;
+}
+
+html.theme-sakura body::before {
+  bottom: -50px;
+  left: -28px;
+  width: 230px;
+  height: 150px;
+  border-left: 2px solid rgba(139, 107, 85, 0.35);
+  border-top: 2px solid rgba(139, 107, 85, 0.35);
+  border-radius: 90% 0 0 0;
+  transform: rotate(-8deg);
+}
+
+html.theme-sakura body::after {
+  bottom: 42px;
+  left: 46px;
+  font-size: 20px;
+}
+
+html.theme-sakura button {
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: var(--border) !important;
+  box-shadow: none;
+  color: var(--text-primary) !important;
+}
+
+html.theme-sakura button:is([class*="Active"], [class*="active"], [aria-pressed="true"]) {
+  background-color: var(--accent-soft) !important;
+  border-color: var(--accent) !important;
+  color: var(--text-primary) !important;
+}
+
+html.theme-sakura button:hover:not(:disabled) {
+  background-color: var(--surface-alt) !important;
+  color: var(--text-primary) !important;
+}
+
+html.theme-sakura * {
+  background-image: none !important;
+}
+
+html.theme-sakura *::before,
+html.theme-sakura *::after {
+  background-image: none !important;
+}
+
+html.theme-sakura button:is([class*="close" i], [class*="delete" i], [class*="clear" i], [class*="iconBtn" i], [class*="searchToggle" i], [class*="info" i]) {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: var(--text-secondary) !important;
+  padding: 8px;
+}
+
+html.theme-sakura button:is([class*="close" i], [class*="delete" i], [class*="clear" i], [class*="iconBtn" i], [class*="searchToggle" i], [class*="info" i]):hover:not(:disabled) {
+  color: var(--danger-text) !important;
+  text-decoration: underline;
+}
+
+html.theme-sakura [class*="priceGreen" i],
+html.theme-sakura [class*="craftPositive" i],
+html.theme-sakura [class*="positive" i],
+html.theme-sakura [class*="fresh" i],
+html.theme-sakura [class*="_green" i],
+html.theme-sakura [class~="green"] { color: var(--success-text) !important; }
+html.theme-sakura [class*="priceRed" i],
+html.theme-sakura [class*="craftNegative" i],
+html.theme-sakura [class*="negative" i],
+html.theme-sakura [class*="stale" i],
+html.theme-sakura [class*="danger" i],
+html.theme-sakura [class*="_red" i],
+html.theme-sakura [class~="red"] { color: var(--danger-text) !important; }
+html.theme-sakura [class*="aging" i],
+html.theme-sakura [class*="orange" i],
+html.theme-sakura [class*="gold" i] { color: var(--warning-text) !important; }
+html.theme-sakura [class*="missing" i] { color: var(--text-secondary) !important; }
+html.theme-sakura [class*="error" i] {
+  color: var(--danger-text) !important;
+  background-color: var(--danger-surface) !important;
+}
+html.theme-sakura [class*="warning" i] {
+  color: var(--warning-text) !important;
+  background-color: #fbf1df !important;
+}
+html.theme-sakura [style*="color"] { color: var(--text-primary) !important; }
+
+html.theme-sakura button.btn-sakura {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--text-on-accent) !important;
+}
+
+html.theme-sakura button.btn-sakura:hover:not(:disabled) {
+  background-color: var(--accent) !important;
+}
+
+html.theme-sakura :not(button)[class*="primary" i] {
+  color: var(--primary) !important;
+}
+
+html.theme-sakura button.btn-sakura::before,
+html.theme-sakura button.btn-sakura::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+html.theme-sakura button.btn-sakura::before {
+  right: -3px;
+  bottom: -4px;
+  width: 42px;
+  height: 29px;
+  opacity: 0.22;
+  border-right: 3px solid #6f5545;
+  border-bottom: 2px solid #6f5545;
+  border-radius: 0 0 82% 0;
+  transform: rotate(-7deg);
+  transform-origin: right bottom;
+  transition: transform 0.6s ease-in-out;
+}
+
+html.theme-sakura button.btn-sakura::after {
+  top: 5px;
+  right: 8px;
+  width: 5px;
+  height: 8px;
+  opacity: 0;
+  border-radius: 70% 20% 70% 20%;
+  background: #a94f68;
+  box-shadow: -8px 4px 0 #c8788d, -15px -1px 0 #a94f68, -23px 5px 0 #c8788d, -30px 0 0 #a94f68;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html.theme-sakura button.btn-sakura:hover::before { transform: rotate(3deg) translateY(-2px); }
+  html.theme-sakura button.btn-sakura:hover::after { animation: sakuraPetalsFall 1.6s ease-out 1 both; }
+}
+
+@keyframes sakuraPetalsFall {
+  0% { opacity: 0; transform: translate(0, -2px) rotate(0); }
+  28% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(13px, 29px) rotate(100deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-sakura button.btn-sakura::before,
+  html.theme-sakura button.btn-sakura::after { animation: none !important; transition: none !important; }
 }
 
 button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
 a:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-}
-
-input:focus-visible,
-textarea:focus-visible {
-  color: var(--green-dim) !important;
 }
 
 input:focus-visible::selection,
@@ -151,6 +393,8 @@ textarea:focus-visible::selection {
   height: 100svh;
   overflow: hidden;
   width: 100%;
+  position: relative;
+  z-index: 1;
 }
 
 .main-content {
@@ -167,7 +411,13 @@ textarea:focus-visible::selection {
 /* scrollbar */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--primary); border-radius: 99px; }
+::-webkit-scrollbar-thumb { background: var(--primary); border-radius: var(--radius-sm); }
+
+/* Placeholders should not compete with a value while the user is editing. */
+input:focus::placeholder,
+textarea:focus::placeholder {
+  color: transparent;
+}
 
 /* Remove number input arrows globally */
 input[type="number"]::-webkit-inner-spin-button,
@@ -204,4 +454,32 @@ html {
   input, select, textarea, button {
     font-size: 16px;
   }
+}
+
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  border-radius: var(--radius-input);
+}
+
+:where(input:not([type="checkbox"]):not([type="radio"]), select, textarea, [role="combobox"], [type="search"]):focus,
+:where(input:not([type="checkbox"]):not([type="radio"]), select, textarea, [role="combobox"], [type="search"]):focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: rgba(var(--primary-rgb), 0.58) !important;
+}
+
+@supports selector(div:has(input:focus)) {
+  :where(div, label, fieldset, section, form):has(input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus, [role="combobox"]:focus, [type="search"]:focus) {
+    outline: none !important;
+    box-shadow: none !important;
+    border-color: rgba(var(--primary-rgb), 0.58) !important;
+  }
+}
+
+@media (max-width: 600px) {
+  html.theme-sakura::before { width: 120px; height: 100px; opacity: 0.12; }
+  html.theme-sakura::after { font-size: 17px; top: 18px; right: 24px; }
+  html.theme-sakura body::before,
+  html.theme-sakura body::after { display: none; }
 }

@@ -33,6 +33,12 @@ export async function GET(request: NextRequest) {
     const data = await response.json();
     return NextResponse.json(data);
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to fetch prices' }, { status: 500 });
+    console.error('Albion Data prices request failed:', error);
+    return NextResponse.json({
+      error: 'Failed to fetch prices',
+      ...(process.env.NODE_ENV !== 'production' && {
+        details: error instanceof Error ? error.message : String(error),
+      }),
+    }, { status: 502 });
   }
 }

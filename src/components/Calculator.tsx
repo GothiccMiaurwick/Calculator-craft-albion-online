@@ -6,10 +6,12 @@ import { useApp } from '@/lib/AppContext';
 import { TIERS, ENCHANTS, CITIES, SERVERS, getItemImageUrl, CATEGORIES, normalizeId } from '@/lib/items';
 import type { AlbionItem, Server } from '@/lib/items';
 import { fetchPrices, fetchHistoryPrices, fetchItemMaterials, formatPriceAge, getRefiningBonusCity } from '@/lib/api';
+import PriceAge from './PriceAge';
 import { calculateCrafting, isArtifactLikeMaterial, resolvePrice, getResourceField } from '@/lib/calcEngine';
 import { getAdjustedFocusCost, getCraftingSpecBonus, getExpectedSalePriceFromQualities, type QualityPriceMap } from '@/lib/craftingSpecs';
 import { getFallbackRecipe, type FallbackMaterial } from '@/lib/fallbacks';
-import { getCategoryNameById, getDisplayLocale, getItemName, getMaterialName, getServerName, getTreeItemName, t } from '@/lib/i18n';
+import { getConfiguredReturnRate, HIDEOUT_POWERS, HIDEOUT_QUALITIES, type ReturnRateMode } from '@/lib/returnRates';
+import { getCategoryNameById, getDisplayLocale, getItemName, getMaterialName, getServerName, getSubcategoryName, getTreeItemName, t } from '@/lib/i18n';
 import { Trophy, Filter, Target, Zap, ChevronDown, Wind, Search, X, RefreshCw } from 'lucide-react';
 import styles from './Calculator.module.css';
 import clsx from 'clsx';
@@ -26,8 +28,6 @@ const formatNumber = (val: number, localeCode: string, decimals = 0) => {
 
 // Precision helpers — DISPLAY ONLY, never used inside calculations
 const round2 = (n: number) => Number(n.toFixed(2));
-
-type ReturnRateMode = 'city' | 'cityFocus' | 'hideout';
 
 interface BestCraftRow {
   item: AlbionItem;
@@ -61,24 +61,6 @@ interface EfficiencyRow {
 }
 
 const DAILY_BONUSES = [0, 10, 20];
-const HIDEOUT_QUALITIES = [1, 2, 3, 4, 5, 6];
-const HIDEOUT_POWERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-const HIDEOUT_RETURN_RATES: Record<number, Record<number, number>> = {
-  1: { 1: 1, 2: 9.71, 3: 16.32, 4: 21.41, 5: 25.37, 6: 28.44, 7: 31.27, 8: 33.44, 9: 36.31 },
-  2: { 1: 5.66, 2: 13.61, 3: 19.68, 4: 24.39, 5: 28.06, 6: 30.92, 7: 33.55, 8: 35.59, 9: 38.27 },
-  3: { 1: 9.91, 2: 17.18, 3: 22.78, 4: 27.14, 5: 30.56, 6: 33.22, 7: 35.69, 8: 37.6, 9: 40.12 },
-  4: { 1: 13.79, 2: 20.48, 3: 25.65, 4: 29.7, 5: 32.89, 6: 35.38, 7: 37.69, 8: 39.49, 9: 41.86 },
-  5: { 1: 17.36, 2: 23.52, 3: 28.32, 4: 32.09, 5: 35.06, 6: 37.4, 7: 39.58, 8: 41.26, 9: 43.5 },
-  6: { 1: 20.63, 2: 26.34, 3: 30.8, 4: 34.32, 5: 37.11, 6: 39.3, 7: 41.35, 8: 42.94, 9: 45.05 },
-};
-const HIDEOUT_FOCUS_RETURN_RATES: Record<number, Record<number, number>> = {
-  1: { 1: 37.5, 2: 41.09, 3: 43.98, 4: 46.31, 5: 48.19, 6: 49.69, 7: 51.1, 8: 52.21, 9: 53.7 },
-  2: { 1: 39.39, 2: 42.78, 3: 45.5, 4: 47.71, 5: 49.39, 6: 50.92, 7: 52.27, 8: 53.33, 9: 54.75 },
-  3: { 1: 41.18, 2: 44.37, 3: 46.95, 4: 49.04, 5: 50.74, 6: 52.1, 7: 53.38, 8: 54.39, 9: 55.75 },
-  4: { 1: 42.86, 2: 45.87, 3: 48.32, 4: 50.31, 5: 51.92, 6: 53.22, 7: 54.44, 8: 55.41, 9: 56.71 },
-  5: { 1: 44.44, 2: 47.3, 3: 49.62, 4: 51.52, 5: 53.05, 6: 54.29, 7: 55.46, 8: 56.38, 9: 57.63 },
-  6: { 1: 45.95, 2: 48.65, 3: 50.86, 4: 52.66, 5: 54.13, 6: 55.31, 7: 56.43, 8: 57.31, 9: 58.51 },
-};
 const ROYAL_CITIES = CITIES.filter((city) => city !== 'Caerleon');
 const HISTORY_CITIES = ['Lymhurst', 'Fort Sterling', 'Martlock', 'Caerleon', 'Bridgewatch'];
 const BLACK_MARKET_LOCATION = 'Black Market';
@@ -112,22 +94,6 @@ function pickHighestBuyPrice(rows: Awaited<ReturnType<typeof fetchPrices>>): Pri
   }, null);
 }
 
-function applyDailyBonus(returnRate: number, dailyBonus: number) {
-  if (dailyBonus === 0) return returnRate;
-  const efficiency = (returnRate / (100 - returnRate)) * 100 + dailyBonus;
-  return Number(((efficiency / (100 + efficiency)) * 100).toFixed(2));
-}
-
-function getHideoutReturnRate(quality: number, power: number, hideoutFocus: boolean, dailyBonus: number) {
-  const table = hideoutFocus ? HIDEOUT_FOCUS_RETURN_RATES : HIDEOUT_RETURN_RATES;
-  return applyDailyBonus(table[quality]?.[power] ?? 24.8, dailyBonus);
-}
-
-function getConfiguredReturnRate(mode: ReturnRateMode, quality: number, power: number, hideoutFocus: boolean, dailyBonus: number) {
-  if (mode === 'cityFocus') return applyDailyBonus(47.9, dailyBonus);
-  if (mode === 'hideout') return getHideoutReturnRate(quality, power, hideoutFocus, dailyBonus);
-  return applyDailyBonus(24.8, dailyBonus);
-}
 // --- Local Database Pricing: delegated to calcEngine.ts ---
 // resolvePrice(id, resources) is imported from '@/lib/calcEngine'
 
@@ -262,8 +228,8 @@ export default function Calculator() {
   } = useApp();
   const locale = calculatorPreferences.locale;
   const localeCode = getDisplayLocale(locale);
-  const [tier, setTier] = useState(4);
-  const [enchant, setEnchant] = useState(0);
+  const tier = selectedItem ? Number(selectedItem.id.match(/^T(\d)_/)?.[1] ?? 4) : 4;
+  const enchant = selectedItem ? Number(selectedItem.id.match(/@(\d)$/)?.[1] ?? 0) : 0;
   const [tax, setTax] = useState(calculatorPreferences.tax);
   const [blackMarket, setBlackMarket] = useState(calculatorPreferences.blackMarket);
   const [usePremium, setUsePremium] = useState(calculatorPreferences.usePremium);
@@ -295,6 +261,8 @@ export default function Calculator() {
   const [priceLoading, setPriceLoading] = useState(false);
   const [priceStatus, setPriceStatus] = useState('');
   const priceStatusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const candidateFetchRequestId = useRef(0);
+  const manualPriceRequestId = useRef(0);
   const [candidatePriceSet, setCandidatePriceSet] = useState<CandidatePriceSet>({ key: '', quotes: {} });
   const [candidatePricesLoading, setCandidatePricesLoading] = useState(false);
   const activeCandidateKey = selectedItem
@@ -319,19 +287,29 @@ export default function Calculator() {
 
   const refreshCurrentItemMarketPrices = useCallback(async () => {
     if (!selectedItem) return;
+    const requestId = ++manualPriceRequestId.current;
     setPriceLoading(true);
     setPriceStatus('');
 
     try {
       const materialIds = Array.from(new Set(currentMats.map((material) => material.id)));
       const materialLocations = Array.from(new Set([
-        ...ROYAL_CITIES,
+        ...CITIES,
         ...materialIds.map(getRefiningBonusCity).filter((city): city is string => Boolean(city)),
       ]));
       const [itemPrices, materialPrices] = await Promise.all([
         fetchPrices([selectedItem.id], server, [...ROYAL_CITIES, BLACK_MARKET_LOCATION]),
         fetchPrices(materialIds, server, materialLocations),
       ]);
+      if (requestId !== manualPriceRequestId.current) return;
+      const artifactIdsWithoutSellOrder = materialIds.filter((id) => (
+        isArtifactLikeMaterial(id)
+        && !materialPrices.some((row) => row.item_id === id && row.quality === 1 && row.sell_price_min > 0)
+      ));
+      const artifactHistory = artifactIdsWithoutSellOrder.length > 0
+        ? await fetchHistoryPrices(artifactIdsWithoutSellOrder, server, CITIES, 24).catch(() => [])
+        : [];
+      if (requestId !== manualPriceRequestId.current) return;
 
       const royalPrice = pickLowestSellPrice(
         itemPrices.filter((row) => row.item_id === selectedItem.id && row.quality === 1 && row.city !== BLACK_MARKET_LOCATION)
@@ -342,6 +320,7 @@ export default function Calculator() {
 
       if (!blackMarketPrice) {
         const history = await fetchHistoryPrices([selectedItem.id], server, [BLACK_MARKET_LOCATION], 24);
+        if (requestId !== manualPriceRequestId.current) return;
         const points = history
           .filter((entry) => entry.item_id === selectedItem.id && entry.quality === 1)
           .flatMap((entry) => (entry.data ?? []).map((point) => ({
@@ -364,7 +343,24 @@ export default function Calculator() {
         const rows = materialPrices.filter((row) => row.item_id === id && row.quality === 1);
         const bonusCity = getRefiningBonusCity(id);
         const result = pickLowestSellPrice(bonusCity ? rows.filter((row) => row.city === bonusCity) : rows);
-        if (!result) continue;
+        if (!result) {
+          const historyPrice = artifactHistory
+            .filter((entry) => entry.item_id === id && entry.quality === 1)
+            .flatMap((entry) => (entry.data ?? []).map((point) => ({
+              value: point.avg_price,
+              city: entry.location,
+              updatedAt: point.timestamp,
+            })))
+            .filter((point) => point.value > 0)
+            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
+          if (!historyPrice) continue;
+
+          nextMarketPrices[id] = historyPrice.value;
+          nextMetadata[id] = { city: historyPrice.city, updatedAt: historyPrice.updatedAt, side: 'history' };
+          nextArtifacts[normalizeId(id)] = historyPrice.value;
+          materialCount += 1;
+          continue;
+        }
 
         nextMarketPrices[id] = result.value;
         nextMetadata[id] = { city: result.city, updatedAt: result.updatedAt ?? '', side: 'sell' };
@@ -428,10 +424,11 @@ export default function Calculator() {
         : (locale === 'es' ? 'No se encontró precio para el mercado seleccionado' : 'No price found for the selected market');
       showPriceStatus(`${royalSummary} | ${blackMarketSummary} | ${appliedSummary} | ${locale === 'es' ? 'Materiales actualizados' : 'Materials updated'}: ${materialCount}/${materialIds.length}`);
     } catch (error) {
+      if (requestId !== manualPriceRequestId.current) return;
       console.error('Failed to refresh current item prices', error);
       showPriceStatus(locale === 'es' ? 'No se pudieron consultar los precios de la API.' : 'Could not fetch API prices.');
     } finally {
-      setPriceLoading(false);
+      if (requestId === manualPriceRequestId.current) setPriceLoading(false);
     }
   }, [
     selectedItem, currentMats, server, blackMarket, locale, localeCode,
@@ -519,6 +516,7 @@ export default function Calculator() {
 
   const fetchData = useCallback(async () => {
     if (!selectedItem || !selectedTreeItem || !activeSubcategory) return;
+    const requestId = ++candidateFetchRequestId.current;
     setCandidatePricesLoading(true);
 
     try {
@@ -534,6 +532,7 @@ export default function Calculator() {
         fetchItemMaterials(selectedItem.id),
         fetchPrices(marketLookupIds, server, [...CITIES, BLACK_MARKET_LOCATION]),
       ]);
+      if (requestId !== candidateFetchRequestId.current) return;
 
       let extraMarketData: Awaited<ReturnType<typeof fetchPrices>> = [];
       if (apiMaterials && apiMaterials.length > 0) {
@@ -548,14 +547,27 @@ export default function Calculator() {
 
         if (missingIds.length > 0) {
           extraMarketData = await fetchPrices(missingIds, server, [...CITIES, BLACK_MARKET_LOCATION]);
+          if (requestId !== candidateFetchRequestId.current) return;
         }
       }
       
       const mergedMarketData = [...(marketData || []), ...(extraMarketData || [])];
 
+      const selectedRecipe = apiMaterials?.length ? apiMaterials : getFallbackRecipe(selectedItem.id);
+      const artifactIdsWithoutSellOrder = Array.from(new Set(selectedRecipe
+        .filter((material) => isArtifactLikeMaterial(material.id))
+        .map((material) => material.id)))
+        .filter((id) => !mergedMarketData.some((row) => (
+          row.item_id === id && row.quality === 1 && row.city !== BLACK_MARKET_LOCATION && row.sell_price_min > 0
+        )));
+      const artifactHistory = artifactIdsWithoutSellOrder.length > 0
+        ? await fetchHistoryPrices(artifactIdsWithoutSellOrder, server, CITIES, 24).catch(() => [])
+        : [];
+
       const candidateHistory = blackMarket && candidateItemIds.length > 0
         ? await fetchHistoryPrices(candidateItemIds, server, [BLACK_MARKET_LOCATION], 24).catch(() => [])
         : [];
+      if (requestId !== candidateFetchRequestId.current) return;
       const candidateQuotes: Record<string, CandidateMarketQuote> = {};
       for (const item of candidateItems) {
         const qualityPrices: QualityPriceMap = {};
@@ -616,6 +628,7 @@ export default function Calculator() {
       if (mergedMarketData.length > 0) {
         const itemIds = Array.from(new Set(mergedMarketData.map((row) => row.item_id)));
         const marketMap: Record<string, number> = {};
+        const artifactMarketMap: Record<string, number> = {};
         const qualityMarketMap: Record<string, QualityPriceMap> = {};
         const nextMetadata: Record<string, { city: string; updatedAt: string; side: 'sell' | 'buy' | 'history' }> = {};
         const candidateIdSet = new Set(candidateItemIds);
@@ -624,7 +637,7 @@ export default function Calculator() {
             const quote = candidateQuotes[itemId];
             if (quote?.price > 0) marketMap[itemId] = quote.price;
             if (quote) qualityMarketMap[itemId] = quote.qualityPrices;
-            if (quote?.city && quote.updatedAt) {
+            if (quote?.city) {
               nextMetadata[itemId] = {
                 city: quote.city,
                 updatedAt: quote.updatedAt,
@@ -646,7 +659,25 @@ export default function Calculator() {
             qualityMarketMap[itemId][quality] = selected.sell_price_min;
             if (quality === 1) {
               marketMap[itemId] = selected.sell_price_min;
+              if (isArtifactLikeMaterial(itemId)) artifactMarketMap[normalizeId(itemId)] = selected.sell_price_min;
               nextMetadata[itemId] = { city: selected.city, updatedAt: selected.sell_price_min_date, side: 'sell' };
+            }
+          }
+          if (isArtifactLikeMaterial(itemId) && !marketMap[itemId]) {
+            const historyPrice = artifactHistory
+              .filter((entry) => entry.item_id === itemId && entry.quality === 1)
+              .flatMap((entry) => (entry.data ?? []).map((point) => ({
+                value: point.avg_price,
+                city: entry.location,
+                updatedAt: point.timestamp,
+              })))
+              .filter((point) => point.value > 0)
+              .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
+            if (historyPrice) {
+              marketMap[itemId] = historyPrice.value;
+              artifactMarketMap[normalizeId(itemId)] = historyPrice.value;
+              qualityMarketMap[itemId] = { ...(qualityMarketMap[itemId] ?? {}), 1: historyPrice.value };
+              nextMetadata[itemId] = { city: historyPrice.city, updatedAt: historyPrice.updatedAt, side: 'history' };
             }
           }
         }
@@ -654,17 +685,19 @@ export default function Calculator() {
         setAllMarketPrices(prev => ({ ...prev, ...marketMap }));
         setAllMarketQualityPrices(prev => ({ ...prev, ...qualityMarketMap }));
         setMarketPriceMetadata((previous) => ({ ...previous, ...nextMetadata }));
+        if (Object.keys(artifactMarketMap).length > 0) {
+          setArtifactPrices((previous) => ({ ...previous, ...artifactMarketMap }));
+        }
       }
     } catch (error) {
-      console.error("Fetch Data Failed:", error);
+      if (requestId === candidateFetchRequestId.current) console.error("Fetch Data Failed:", error);
     } finally {
-      setCandidatePricesLoading(false);
+      if (requestId === candidateFetchRequestId.current) setCandidatePricesLoading(false);
     }
-  }, [selectedItem, selectedTreeItem, activeSubcategory, server, tier, enchant, blackMarket, activeCandidateKey, setMarketPriceMetadata]);
+  }, [selectedItem, selectedTreeItem, activeSubcategory, server, tier, enchant, blackMarket, activeCandidateKey, setMarketPriceMetadata, setArtifactPrices]);
 
   const handleTierChange = (t: number) => {
     commitFocusedInput();
-    setTier(t);
     if (selectedTreeItem) {
       const item = selectedTreeItem.tiers[t][enchant];
       setSelectedItem(item);
@@ -673,7 +706,6 @@ export default function Calculator() {
 
   const handleEnchantChange = (e: number) => {
     commitFocusedInput();
-    setEnchant(e);
     if (selectedTreeItem) {
       const item = selectedTreeItem.tiers[tier][e];
       setSelectedItem(item);
@@ -681,14 +713,11 @@ export default function Calculator() {
   };
 
   useEffect(() => {
-    if (selectedTreeItem) {
-      setTier(4);
-      setEnchant(0);
-    }
-  }, [selectedTreeItem]);
-
-  useEffect(() => {
-    fetchData();
+    void fetchData();
+    return () => {
+      candidateFetchRequestId.current += 1;
+      manualPriceRequestId.current += 1;
+    };
   }, [fetchData]);
 
   useEffect(() => {
@@ -732,7 +761,8 @@ export default function Calculator() {
       return;
     }
 
-    setSellPrice(0);
+    // Keep the API-derived expected sale price visible after selecting a craft.
+    setSellPrice(effectiveMarketSellPrice);
   }, [selectedItem?.id, allManualSellPrices, effectiveMarketSellPrice]);
 
   const results = useMemo(() => {
@@ -811,12 +841,15 @@ export default function Calculator() {
       .filter((item): item is AlbionItem => Boolean(item))
       .map((item) => {
         const quote = activeQuotes[item.id];
-        const fallbackPrice = hasCurrentCandidateSet ? 0 : allManualSellPrices[item.id] ?? allMarketPrices[item.id] ?? 0;
-        const qualityPrices = quote?.qualityPrices ?? allMarketQualityPrices[item.id];
-        const bestAvailableQualityPrice = Object.values(qualityPrices ?? {}).find((price) => typeof price === 'number' && price > 0) ?? fallbackPrice;
-        const itemPrice = hasCurrentCandidateSet
-          ? getExpectedSalePriceFromQualities(item, specs, quote?.qualityPrices, quote?.price ?? 0)
-          : allManualSellPrices[item.id] ?? getExpectedSalePriceFromQualities(item, specs, qualityPrices, fallbackPrice);
+        const fallbackPrice = allMarketPrices[item.id] ?? 0;
+        const cachedQualityPrices = allMarketQualityPrices[item.id];
+        const quoteHasPrices = Boolean(quote && (
+          quote.price > 0 || Object.values(quote.qualityPrices).some((price) => price > 0)
+        ));
+        const qualityPrices = quoteHasPrices ? quote?.qualityPrices : cachedQualityPrices;
+        const itemPrice = allManualSellPrices[item.id] ??
+          getExpectedSalePriceFromQualities(item, specs, qualityPrices, fallbackPrice);
+        const cachedMetadata = marketPriceMetadata[item.id];
         const hasPrice = itemPrice > 0;
         const siblingMats = getFallbackRecipe(item.id);
         const overrides = itemOverrides[item.id] || {};
@@ -840,8 +873,8 @@ export default function Calculator() {
           margin: hasPrice && hasCost ? result.margenGanancia : 0,
           hasPrice,
           hasCost,
-          city: quote?.city ?? '',
-          updatedAt: quote?.updatedAt ?? '',
+          city: quoteHasPrices ? quote?.city ?? '' : cachedMetadata?.city ?? '',
+          updatedAt: quoteHasPrices ? quote?.updatedAt ?? '' : cachedMetadata?.updatedAt ?? '',
         };
       })
       .sort((a, b) => {
@@ -850,7 +883,7 @@ export default function Calculator() {
         if (aComparable !== bComparable) return aComparable ? -1 : 1;
         return b.profit - a.profit || b.margin - a.margin;
       });
-  }, [selectedItem, selectedTreeItem, activeSubcategory, resources, artifactPrices, itemOverrides, debouncedReturnRate, tier, enchant, allMarketPrices, allMarketQualityPrices, allManualSellPrices, tax, specs, candidatePriceSet, activeCandidateKey]);
+  }, [selectedItem, selectedTreeItem, activeSubcategory, resources, artifactPrices, itemOverrides, debouncedReturnRate, tier, enchant, allMarketPrices, allMarketQualityPrices, allManualSellPrices, marketPriceMetadata, tax, specs, candidatePriceSet, activeCandidateKey]);
 
   const efficiencyAnalysis = useMemo(() => {
     if (!selectedItem) return [];
@@ -972,7 +1005,7 @@ export default function Calculator() {
             {SERVERS.map((s) => <option key={s.id} value={s.id}>{getServerName(s.id, locale)}</option>)}
           </select>
           <button 
-            className={clsx(styles.addPlanBtn, saved && styles.addPlanSaved)}
+            className={clsx(styles.addPlanBtn, saved && styles.addPlanSaved, 'btn-sakura')}
             onClick={() => {
               commitFocusedInput();
               setShowAddModal(true);
@@ -1062,7 +1095,7 @@ export default function Calculator() {
                           value={unitPrice}
                           onChange={(val) => handleMaterialPriceChange(mat.id, val)}
                         />
-                        {priceMeta && <div className={styles.priceAge}>API {formatPriceAge(priceMeta.updatedAt, locale)} · {priceMeta.city}</div>}
+                        <div className={styles.priceAge}><PriceAge timestamp={priceMeta?.updatedAt} locale={locale} prefix="API" city={priceMeta?.city} /></div>
                       </div>
                     );
                   });
@@ -1089,6 +1122,13 @@ export default function Calculator() {
                         : `Expected quality/spec price: ${formatNumber(effectiveMarketSellPrice, localeCode)}`}
                     </div>
                   )}
+                  {selectedItem && (() => {
+                    const quotes = fetchedMarketQuotes[selectedItem.id];
+                    return <div className={styles.priceAge}>
+                      <PriceAge timestamp={quotes?.royal?.updatedAt} locale={locale} prefix="Royal" city={quotes?.royal?.city} />
+                      <PriceAge timestamp={quotes?.blackMarket?.updatedAt} locale={locale} prefix="BM" city={quotes?.blackMarket?.city} />
+                    </div>;
+                  })()}
                 </div>
               </div>
 
@@ -1121,7 +1161,7 @@ export default function Calculator() {
                             style={{ color: isOverridden ? '#fbbf24' : '#ffd700' }}
                             onChange={(val) => handleMaterialPriceChange(mat.id, val)}
                           />
-                          {priceMeta && <div className={styles.priceAge}>API {formatPriceAge(priceMeta.updatedAt, locale)} · {priceMeta.city}</div>}
+                          <div className={styles.priceAge}><PriceAge timestamp={priceMeta?.updatedAt} locale={locale} prefix={priceMeta?.side === 'history' ? (locale === 'es' ? 'Histórico API' : 'API history') : 'API'} city={priceMeta?.city} /></div>
                         </div>
                       );
                     });
@@ -1273,7 +1313,7 @@ export default function Calculator() {
             <div className={styles.optHeader}>
               <div className={styles.optHeaderLeft}>
                 <Trophy size={14} />
-                <span className={styles.optTitle}>{t(locale, 'bestToCraft')}: {getTreeItemName(selectedTreeItem, locale).toUpperCase()}</span>
+                <span className={styles.optTitle}>{t(locale, 'bestToCraft')}: {activeSubcategory ? getSubcategoryName(activeSubcategory, locale).toUpperCase() : ''}</span>
               </div>
               <div className={styles.optHeaderRight}>
                 <div className={styles.optBadge}>T{tier}.{enchant} · {blackMarket ? 'BLACK MARKET' : 'ROYAL'}</div>
@@ -1307,7 +1347,7 @@ export default function Calculator() {
                               <span className={styles.craftRank}>{String(index + 1).padStart(2, '0')}</span>
                               <img src={getItemImageUrl(row.item.id)} className={styles.craftItemImg} alt="" onError={(e) => { e.currentTarget.src = '/placeholder.png'; }} />
                               <div><div className={styles.craftItemName}>{getItemName(row.item, locale)}</div>
-                                <div className={styles.craftCellMeta}>{row.hasPrice ? `${row.city} · API ${formatPriceAge(row.updatedAt, locale)}` : (locale === 'es' ? 'Sin cotización' : 'No quote')}</div>
+                                <div className={styles.craftCellMeta}>{row.hasPrice ? <><span>{row.city ? `${row.city} · ` : ''}</span><PriceAge timestamp={row.updatedAt} locale={locale} prefix="API" /></> : (locale === 'es' ? 'Sin cotización' : 'No quote')}</div>
                               </div>
                             </div></td>
                             <td className={row.hasPrice ? '' : styles.craftNoData}>{row.hasPrice ? `${formatNumber(row.salePrice, localeCode)} S` : '—'}</td>

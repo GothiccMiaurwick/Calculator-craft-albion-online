@@ -111,7 +111,7 @@
 .searchInputShell {
   width: 100%;
   box-sizing: border-box;
-  height: 48px;
+  height: 52px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -136,7 +136,8 @@
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 0.72rem;
+  font-size: 15px;
+  line-height: 1.35;
   font-weight: 800;
   letter-spacing: 0;
 }
@@ -190,7 +191,8 @@
   border: 1px solid transparent;
   background: transparent;
   border-radius: 10px;
-  padding: 9px 10px;
+  min-height: 48px;
+  padding: 10px 12px;
   display: grid;
   gap: 3px;
   text-align: left;
@@ -206,18 +208,18 @@
 }
 
 .searchResultName {
-  font-size: 0.72rem;
+  font-size: 15px;
   font-weight: 900;
-  line-height: 1.2;
+  line-height: 1.35;
   text-transform: uppercase;
 }
 
 .searchResultMeta {
   color: var(--text-muted);
-  font-size: 0.6rem;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0;
-  line-height: 1.25;
+  line-height: 1.35;
   text-transform: uppercase;
 }
 
@@ -246,7 +248,7 @@
 }
 
 .catWrapper {
-  margin: 0 6px 2px;
+  margin: 0 6px var(--space-sm, 8px);
 }
 
 .catRow {
@@ -294,7 +296,14 @@
 }
 
 .subWrapper {
-  padding-left: 10px;
+  padding-left: 0;
+}
+
+.subcategoryList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: var(--space-sm, 8px) 4px 4px 10px;
 }
 
 .subRow {
@@ -362,7 +371,7 @@
 }
 
 .footerBtnMain {
-  background: linear-gradient(135deg, var(--cyan) 0%, var(--surface) 100%);
+  background: var(--button-primary-bg);
   color: var(--text);
   border: none;
   border-radius: 16px;
@@ -462,7 +471,7 @@
 }
 
 .modeBtnActive {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   border-color: transparent;
   color: var(--text);
 }
@@ -521,6 +530,14 @@
   background: linear-gradient(135deg, #a8c686, #c9a87c);
 }
 
+.themeSwatch[data-theme="sakura"] {
+  background: #e88aa5;
+}
+
+:global(html.theme-sakura) .themeSwatch[data-theme="mochi"] { background: #fc97b7; }
+:global(html.theme-sakura) .themeSwatch[data-theme="midnight"] { background: #8b73b9; }
+:global(html.theme-sakura) .themeSwatch[data-theme="matcha"] { background: #a8c686; }
+
 @media (max-width: 768px) {
   .sidebar {
     position: fixed;
@@ -557,6 +574,10 @@
   .searchWrap {
     margin: -6px 12px 10px;
   }
+
+  .searchInput { font-size: 16px; }
+  .searchResultName { font-size: 16px; }
+  .searchResultMeta { font-size: 14px; }
 
   .categoryLabel {
     padding: 14px 12px 8px;

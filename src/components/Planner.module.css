@@ -105,12 +105,14 @@
 }
 
 .addBtn {
-  background: linear-gradient(135deg, var(--primary) 0%, var(--surface) 48%, var(--cyan) 100%);
+  background: var(--button-primary-bg);
   color: var(--text);
-  border: none;
+  border: 1px solid rgba(var(--primary-rgb), 0.28);
   border-radius: 12px;
-  padding: 12px 18px;
-  font-size: 0.75rem;
+  padding: 14px 20px;
+  min-height: 52px;
+  white-space: nowrap;
+  font-size: 0.85rem;
   font-weight: 950;
   letter-spacing: 0.7px;
   cursor: pointer;
@@ -217,7 +219,7 @@
 }
 
 .modalBtnConfirm {
-  background: linear-gradient(135deg, var(--primary) 0%, var(--cyan) 100%);
+  background: var(--button-primary-bg);
   color: var(--text);
   border: none;
   border-radius: 12px;
@@ -1272,6 +1274,14 @@
   gap: 6px;
 }
 
+:global(html.theme-sakura) .page { background: var(--bg); }
+:global(html.theme-sakura) .itemRow,
+:global(html.theme-sakura) .sumCard,
+:global(html.theme-sakura) .weightCard { background: var(--surface); }
+:global(html.theme-sakura) .weightSumTotal { background: var(--surface-2) !important; }
+:global(html.theme-sakura) .progressFill { background: var(--button-positive-bg); }
+:global(html.theme-sakura) .transportTotal { background: var(--surface-2); }
+
 .weightCard strong {
   color: var(--text);
   font-size: 1.1rem;
@@ -1498,7 +1508,10 @@
   .addBtn {
     width: 100%;
     justify-content: center;
-    padding: 10px 14px;
+    padding: 12px 10px;
+    min-height: 44px;
+    border-radius: 10px;
+    font-size: 0.75rem;
   }
 
   .iconBtn {

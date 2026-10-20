@@ -1,0 +1,5 @@
+.age { display: inline-block; font-size: .68rem; font-weight: 700; line-height: 1.35; }
+.fresh { color: #52d892; }
+.aging { color: #f0c45c; }
+.stale { color: #f17f7f; }
+.missing { color: #9aa3b2; }

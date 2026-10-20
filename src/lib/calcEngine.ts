@@ -49,12 +49,65 @@ export function getRequiredPurchaseQuantity(
   returnRate: number,
   returnEligible: boolean
 ) {
-  const rawQuantity = Number(perCraftQuantity || 0) * Number(itemQuantity || 0);
+  const perCraft = Number(perCraftQuantity);
+  const quantity = Number(itemQuantity);
+  if (!Number.isFinite(perCraft) || !Number.isFinite(quantity) || perCraft <= 0 || quantity <= 0) return 0;
+
+  const rawQuantity = perCraft * quantity;
   if (!returnEligible || rawQuantity <= 0) return rawQuantity;
 
-  const returnRatio = Math.max(0, Number(returnRate || 0)) / 100;
+  const parsedRate = Number(returnRate);
+  const returnRatio = Math.min(100, Math.max(0, Number.isFinite(parsedRate) ? parsedRate : 0)) / 100;
   // First craft uses full materials; subsequent crafts benefit from returns
-  return rawQuantity - Math.floor((rawQuantity - Number(perCraftQuantity || 0)) * returnRatio);
+  return rawQuantity - Math.floor(Math.max(0, rawQuantity - perCraft) * returnRatio);
+}
+
+export interface MaterialPurchaseInput {
+  id: string;
+  perCraftQuantity: number;
+  itemQuantity: number;
+  returnRate: number;
+  returnEligible: boolean;
+}
+
+/** Applies return rounding after combining matching materials at the same rate. */
+export function aggregateMaterialPurchaseQuantities(inputs: MaterialPurchaseInput[]) {
+  const groups = new Map<string, {
+    id: string;
+    returnRate: number;
+    returnEligible: boolean;
+    rawQuantity: number;
+    reducibleQuantity: number;
+  }>();
+
+  for (const input of inputs) {
+    const perCraft = Number(input.perCraftQuantity);
+    const quantity = Number(input.itemQuantity);
+    const rate = Number(input.returnRate);
+    if (!input.id || !Number.isFinite(perCraft) || !Number.isFinite(quantity) || perCraft <= 0 || quantity <= 0) continue;
+
+    const returnRate = Math.min(100, Math.max(0, Number.isFinite(rate) ? rate : 0));
+    const key = `${input.id}:${returnRate}`;
+    const group = groups.get(key) ?? {
+      id: input.id,
+      returnRate,
+      returnEligible: input.returnEligible,
+      rawQuantity: 0,
+      reducibleQuantity: 0,
+    };
+    group.rawQuantity += perCraft * quantity;
+    group.reducibleQuantity += perCraft * (quantity - 1);
+    groups.set(key, group);
+  }
+
+  const totals = new Map<string, number>();
+  for (const group of groups.values()) {
+    const purchased = group.returnEligible && group.returnRate > 0
+      ? group.rawQuantity - Math.floor(Math.max(0, group.reducibleQuantity) * (group.returnRate / 100))
+      : group.rawQuantity;
+    totals.set(group.id, (totals.get(group.id) ?? 0) + purchased);
+  }
+  return Array.from(totals, ([id, quantity]) => ({ id, quantity }));
 }
 
 export function resolvePrice(
@@ -138,31 +191,42 @@ export function calculateCrafting(input: CalcInput): CalcResult {
   } = input;
 
   // STEP 1: Calculate raw total cost and identify what is return-eligible
+  const parsedQuantity = Number(itemQuantity);
+  const safeItemQuantity = Number.isFinite(parsedQuantity) ? Math.max(0, parsedQuantity) : 0;
+  const parsedRate = Number(returnRate);
+  const safeReturnRate = Math.min(100, Math.max(0, Number.isFinite(parsedRate) ? parsedRate : 0));
   let rawTotalCost = 0;
-  let returnEligibleRawCost = 0;
+  let purchaseTotalCost = 0;
 
   for (const mat of materials) {
     const price = resolvePrice(mat.id, resources, artifactPrices, priceOverrides, marketPrices);
-    const totalMatQuantity = (Number(mat.quantity) || 0) * Number(itemQuantity);
+    const parsedPerCraft = Number(mat.quantity);
+    const perCraftQuantity = Number.isFinite(parsedPerCraft) ? Math.max(0, parsedPerCraft) : 0;
+    const totalMatQuantity = perCraftQuantity * safeItemQuantity;
     const materialCost = (Number(price) || 0) * totalMatQuantity;
-    
     rawTotalCost += materialCost;
-    
-    // Only resources (cloth, leather, metal, planks, stone) are return-eligible
-    if (isReturnEligibleMaterial(mat.id)) {
-      returnEligibleRawCost += materialCost;
-    }
+
+    const purchasedQuantity = getRequiredPurchaseQuantity(
+      perCraftQuantity,
+      safeItemQuantity,
+      safeReturnRate,
+      isReturnEligibleMaterial(mat.id),
+    );
+    purchaseTotalCost += (Number(price) || 0) * purchasedQuantity;
   }
 
-  // STEP 2: Calculate Inversion
-  // Formula: Inversion = TotalRawCost - (ReturnEligibleRawCost * ReturnRate)
-  const returnRatio = Math.max(0, Number(returnRate || 0)) / 100;
-  const returnValue = returnEligibleRawCost * returnRatio;
-  const inversion = Math.round(rawTotalCost - returnValue);
+  // STEP 2: Calculate the purchase cost with the same whole-material return
+  // rule as the planner: the first craft cannot benefit from returned materials.
+  const returnValue = Math.max(0, rawTotalCost - purchaseTotalCost);
+  const inversion = Math.round(purchaseTotalCost);
 
   // STEP 3: Net revenue after tax
-  const totalRevenue = Number(salePrice) * Number(itemQuantity);
-  const taxAmount = totalRevenue * (Number(taxRate) / 100);
+  const parsedSalePrice = Number(salePrice);
+  const safeSalePrice = Number.isFinite(parsedSalePrice) ? Math.max(0, parsedSalePrice) : 0;
+  const parsedTaxRate = Number(taxRate);
+  const safeTaxRate = Math.min(100, Math.max(0, Number.isFinite(parsedTaxRate) ? parsedTaxRate : 0));
+  const totalRevenue = safeSalePrice * safeItemQuantity;
+  const taxAmount = totalRevenue * (safeTaxRate / 100);
   const netRevenue = totalRevenue - taxAmount;
 
   // STEP 4: Net profit = netRevenue - inversion (rounded once to avoid double-rounding)

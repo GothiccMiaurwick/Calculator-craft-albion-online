@@ -27,6 +27,7 @@ import { useApp, PlannerItem } from '@/lib/AppContext';
 import { fetchPrices, formatSilver } from '@/lib/api';
 import { CITIES, getItemImageUrl } from '@/lib/items';
 import {
+  aggregateMaterialPurchaseQuantities,
   calculateCrafting,
   getRequiredPurchaseQuantity,
   isArtifactLikeMaterial,
@@ -278,6 +279,7 @@ const STAR_DIRS = [
     [-18, 50], [22, 60], [-30, 40], [15, 55], [5, 70]
   ];
 const STAR_DURS = [1.6, 2.2, 1.9, 2.5, 1.8];
+const STAR_DELAYS = [35, 180, 90, 240, 125];
 type StarStyle = CSSProperties & {
   '--dx': string;
   '--dy': string;
@@ -287,7 +289,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
   return {
     '--dx': `${dx}px`,
     '--dy': `${dy}px`,
-    animationDelay: `${index * 150 + Math.random() * 100}ms`,
+    animationDelay: `${index * 150 + STAR_DELAYS[index]}ms`,
     animationDuration: `${STAR_DURS[index]}s`,
   };
 }
@@ -499,73 +501,27 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
   const activeRows = plannerRows.filter(row => !row.isDone);
 
   const materialTotals = useMemo(() => {
-    type GroupKey = string;
-    const groups: Record<GroupKey, {
-      id: string;
-      returnRate: number;
-      isEligible: boolean;
-      sumPcQty: number;
-      sumReducible: number;
-      tier: number;
-      enchant: number;
-      tierLabel: string;
-      label: string;
-    }> = {};
+    const materialInputs = activeRows.flatMap((row) => row.materialBreakdown.map((mat) => ({
+      id: mat.id,
+      perCraftQuantity: mat.quantity,
+      itemQuantity: row.quantity,
+      returnRate: row.returnRate,
+      returnEligible: isReturnEligibleMaterial(mat.id),
+    })));
 
-    activeRows.forEach((row) => {
-      row.materialBreakdown.forEach((mat) => {
-        const perCraft = mat.quantity;
-        const itemQty = row.quantity;
-        const key = `${mat.id}:${row.returnRate}`;
-        const tierInfo = getTierInfo(mat.id);
-        if (!groups[key]) {
-          groups[key] = {
-            id: mat.id,
-            returnRate: row.returnRate,
-            isEligible: isReturnEligibleMaterial(mat.id),
-            sumPcQty: 0,
-            sumReducible: 0,
-            tier: tierInfo.tier,
-            enchant: tierInfo.enchant,
-            tierLabel: tierInfo.label,
-            label: getPlannerMaterialLabel(mat.id, locale),
-          };
-        }
-        groups[key].sumPcQty += perCraft * itemQty;
-        groups[key].sumReducible += perCraft * (itemQty - 1);
-      });
-    });
-
-    const totals: Record<string, {
-      id: string;
-      quantity: number;
-      label: string;
-      tier: number;
-      enchant: number;
-      tierLabel: string;
-      isEligible: boolean;
-    }> = {};
-
-    for (const group of Object.values(groups)) {
-      const totalQty = group.isEligible && group.returnRate > 0
-        ? group.sumPcQty - Math.floor(group.sumReducible * (group.returnRate / 100))
-        : group.sumPcQty;
-
-      if (!totals[group.id]) {
-        totals[group.id] = {
-          id: group.id,
-          quantity: 0,
-          label: group.label,
-          tier: group.tier,
-          enchant: group.enchant,
-          tierLabel: group.tierLabel,
-          isEligible: group.isEligible,
+    return aggregateMaterialPurchaseQuantities(materialInputs)
+      .map(({ id, quantity }) => {
+        const tierInfo = getTierInfo(id);
+        return {
+          id,
+          quantity,
+          label: getPlannerMaterialLabel(id, locale),
+          tier: tierInfo.tier,
+          enchant: tierInfo.enchant,
+          tierLabel: tierInfo.label,
+          isEligible: isReturnEligibleMaterial(id),
         };
-      }
-      totals[group.id].quantity += totalQty;
-    }
-
-    return Object.values(totals)
+      })
       .map((entry) => ({
         ...entry,
         buyQty: Math.ceil(entry.quantity),
@@ -741,7 +697,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
             <button className={styles.tab}>{t(locale, 'materialsNeeded')}</button>
             <button className={styles.tab}>{t(locale, 'craftingSummary')}</button>
           </div>
-          <button className={styles.addBtn} onClick={() => setShowAddModal(true)}>
+          <button className={`${styles.addBtn} btn-sakura`} onClick={() => setShowAddModal(true)}>
             <Plus size={16} strokeWidth={3} /> {t(locale, 'newCraft')}
           </button>
           <div className={styles.iconBtnRow}>
@@ -863,7 +819,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
           </div>
 
           <div className={styles.topStatus}>
-            <button className={styles.addBtn} onClick={() => setShowAddModal(true)}>
+            <button className={`${styles.addBtn} btn-sakura`} onClick={() => setShowAddModal(true)}>
             <Plus size={16} strokeWidth={3} /> {t(locale, 'newCraft')}
           </button>
           <div className={styles.iconBtnRow}>
@@ -903,6 +859,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                       <span className={styles.itemName}>{getItemName(row.item, locale).toUpperCase()}</span>
                       <div className={styles.itemTags}>
                         <span className={styles.rowBadge}>T{row.tier}.{row.enchant}</span>
+                        {row.craftingLocation === 'hideout' && <span className={styles.marketBadge}>HO</span>}
                         <span className={styles.rrEditBadge}>
                           RR
                           <input

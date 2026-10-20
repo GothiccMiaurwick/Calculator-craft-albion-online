@@ -78,7 +78,7 @@
 .tabBtn:hover { color: var(--text); }
 
 .tabBtnActive {
-  background: var(--gradient);
+  background: var(--button-primary-bg);
   color: var(--text);
 }
 
@@ -89,7 +89,7 @@
   padding: 7px 14px;
   border: 1px solid rgba(var(--green-rgb), 0.48);
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--green), rgba(var(--green-rgb), 0.78));
+  background: var(--button-positive-bg);
   color: #fff;
   font-size: 0.68rem;
   font-weight: 800;
@@ -333,7 +333,7 @@
 
 .pickerCardActive,
 .serverBtnActive {
-  background: linear-gradient(135deg, var(--green), rgba(var(--green-rgb), 0.82));
+  background: var(--button-positive-bg);
   color: #fff;
   border-color: rgba(var(--green-rgb), 0.54);
 }
@@ -392,8 +392,18 @@
 .searchPricesBtn,
 .updateDbBtn {
   border: 1px solid rgba(var(--green-rgb), 0.45);
-  background: linear-gradient(135deg, var(--green), rgba(var(--green-rgb), 0.82));
+  background: var(--button-positive-bg);
   color: #fff;
+}
+
+:global(html.theme-sakura) .getPricesBtn,
+:global(html.theme-sakura) .pickerCardActive,
+:global(html.theme-sakura) .serverBtnActive,
+:global(html.theme-sakura) .searchPricesBtn,
+:global(html.theme-sakura) .updateDbBtn {
+  background: var(--button-primary-bg);
+  border-color: rgba(var(--primary-rgb), 0.72);
+  color: var(--text);
 }
 
 .searchPricesBtn {

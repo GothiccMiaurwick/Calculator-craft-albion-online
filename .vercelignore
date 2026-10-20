@@ -1,0 +1,3 @@
+.npm-deploy-cache/
+.vercel-cli-roaming/
+.vercel-cli-local/
