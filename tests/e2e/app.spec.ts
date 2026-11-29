@@ -59,6 +59,28 @@ async function openBearPaws(page: Page) {
   await expect(page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first()).toBeVisible();
 }
 
+async function instrumentFinderWorker(page: Page) {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __profitFinderWorkerStarts?: number; __profitFinderWorkerRows?: number; __profitFinderWorkerJobsDone?: number };
+    scope.__profitFinderWorkerStarts = 0;
+    scope.__profitFinderWorkerRows = 0;
+    scope.__profitFinderWorkerJobsDone = 0;
+    const NativeWorker = window.Worker;
+    const observedWorker = new Proxy(NativeWorker, {
+      construct(target, args: ConstructorParameters<typeof Worker>) {
+        scope.__profitFinderWorkerStarts = (scope.__profitFinderWorkerStarts ?? 0) + 1;
+        const worker = Reflect.construct(target, args) as Worker;
+        worker.addEventListener('message', (event: MessageEvent<{ type?: string; rows?: unknown[] }>) => {
+          if (event.data.type === 'rows') scope.__profitFinderWorkerRows = (scope.__profitFinderWorkerRows ?? 0) + (event.data.rows?.length ?? 0);
+          if (event.data.type === 'done') scope.__profitFinderWorkerJobsDone = (scope.__profitFinderWorkerJobsDone ?? 0) + 1;
+        });
+        return worker;
+      },
+    });
+    Object.defineProperty(window, 'Worker', { configurable: true, writable: true, value: observedWorker });
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await installMarketFixtures(page);
 });
@@ -88,6 +110,24 @@ test('la pantalla inicial es el buscador global y permite abrir un objeto en la 
   await firstResult.click();
   await page.getByRole('button', { name: /Abrir calculadora de este objeto/i }).click();
   await expect(page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first()).toBeVisible();
+});
+
+test('el buscador crea un Web Worker y sigue aceptando filtros durante el cálculo', async ({ page }) => {
+  await instrumentFinderWorker(page);
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerStarts?: number }).__profitFinderWorkerStarts ?? 0)).toBeGreaterThan(0);
+  const search = page.getByPlaceholder('Buscar objeto…');
+  await search.fill('gran martillo');
+  await expect(page.locator('button[class*="tableRow"]').filter({ hasText: 'Gran Martillo' }).first()).toBeVisible();
+});
+
+test('el Web Worker termina el cálculo en segundo plano de 5,725 variantes', async ({ page }) => {
+  test.setTimeout(120_000);
+  await instrumentFinderWorker(page);
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerStarts?: number }).__profitFinderWorkerStarts ?? 0), { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerRows?: number }).__profitFinderWorkerRows ?? 0), { timeout: 110_000 }).toBeGreaterThanOrEqual(5_725);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerJobsDone?: number }).__profitFinderWorkerJobsDone ?? 0), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
 });
 
 test('los selectores propios aceptan teclado sin controles nativos', async ({ page }) => {

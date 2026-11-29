@@ -1,14 +1,14 @@
 'use client';
 
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { ChevronDown, ChevronUp, Search, Settings2, AlertTriangle, RefreshCw, Trophy, Sparkles } from 'lucide-react';
 import { useApp } from '@/lib/AppContext';
-import { calculateAverageSoldPerDay, fetchHistoryPrices, fetchPrices, formatPriceAge, getPriceFreshness, parseMarketTimestamp, type MarketPrice } from '@/lib/api';
+import { fetchHistoryPrices, fetchPrices, formatPriceAge, type MarketPrice } from '@/lib/api';
 import { getFallbackRecipe } from '@/lib/fallbacks';
-import { calculateCrafting, calculateMarketCraftingComparison, getResourceField, isArtifactLikeMaterial } from '@/lib/calcEngine';
-import { CATEGORIES, CITIES, ENCHANTS, getItemImageUrl, normalizeId, TIERS, type AlbionItem, type Server, type TreeItem } from '@/lib/items';
+import { CATEGORIES, CITIES, ENCHANTS, getItemImageUrl, normalizeId, TIERS, type Server } from '@/lib/items';
 import { getCategoryName, getItemName, getSubcategoryName, getTreeItemName } from '@/lib/i18n';
-import { getAdjustedFocusCost, getCraftingSpecBonus, getExpectedSalePriceEstimate } from '@/lib/craftingSpecs';
+import { getCraftingSpecBonus } from '@/lib/craftingSpecs';
 import { makeMarketPriceKey, type MarketDestination, type ScopedMarketQuote, type ScopedMarketQuotes } from '@/lib/marketPriceKeys';
 import { getResourceReturnRate } from '@/lib/gameConstants';
 import { SPECS_DATA } from '@/lib/specsData';
@@ -16,8 +16,12 @@ import { formatNumber } from '@/lib/numberFormat';
 import { readBrowserMarketSnapshot, writeBrowserMarketSnapshot } from '@/lib/browserMarketCache';
 import { MarketRequestError } from '@/lib/marketRequest';
 import type { HistoryEntry } from '@/lib/api';
+import { calculateFinderRowValues, type FinderCalculationContext, type FinderCandidate, type FinderRow } from '@/lib/profitFinderCalculation';
 import StyledSelect from './StyledSelect';
 import styles from './ProfitFinder.module.css';
+
+const FinderConfigPanel = dynamic(() => import('./FinderConfigPanel'));
+const FinderExpandedRowDetail = dynamic(() => import('./FinderExpandedRowDetail'));
 
 const PRICE_BATCH_SIZE = 80;
 const HISTORY_BATCH_SIZE = 80;
@@ -28,45 +32,16 @@ const HISTORY_REQUEST_CONCURRENCY = 1;
 const HISTORY_BATCH_DELAY_MS = 500;
 const ROW_CALCULATION_SLICE_MS = 6;
 const BLACK_MARKET = 'Black Market';
-const QUALITY_VALUES = [1, 2, 3, 4, 5] as const;
 
 type ReturnLocation = 'bonus' | 'city' | 'hideout';
 type SellDestination = 'royal' | 'blackMarket' | 'best';
 type MaterialOrder = 'sell' | 'buy';
 type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market';
 type SortDirection = 'asc' | 'desc';
-type FinderCandidate = {
-  item: AlbionItem;
-  treeItem: TreeItem;
-  tier: number;
-  enchant: number;
-  categoryId: string;
-  subcategoryId: string;
-  categoryName: string;
-  subcategoryName: string;
-  treeName: string;
-  searchText: string;
-};
-type FinderRow = {
-  candidate: FinderCandidate;
-  market: MarketDestination | null;
-  salePrice: number | null;
-  saleCity: string;
-  saleUpdatedAt: string;
-  materialCost: number;
-  materialUpdatedAt: string;
-  profit: number;
-  margin: number;
-  focusCost: number;
-  soldPerDay: number | null;
-  soldDays: number;
-  complete: boolean;
-  missingMaterials: string[];
-  partialQuality: boolean;
-  profitable: boolean;
-  quoteFreshness: ReturnType<typeof getPriceFreshness>;
-};
 type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; hasCachedData: boolean; lastSuccessAt: number | null };
+type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
+type WorkerMessage = { type: 'rows'; jobId: string; rows: WorkerRowMessage[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
+type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onRows: (rows: FinderRow[]) => void; onDone: () => void; onError: () => void };
 
 function chunk<T>(values: T[], size: number) {
   const chunks: T[][] = [];
@@ -76,11 +51,6 @@ function chunk<T>(values: T[], size: number) {
 
 function searchNormalize(value: string) {
   return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-function withinAge(timestamp: string | undefined, days: number) {
-  const parsed = parseMarketTimestamp(timestamp);
-  return parsed !== null && parsed <= Date.now() + 5 * 60_000 && Date.now() - parsed <= days * 24 * 60 * 60_000;
 }
 
 function maxSpecLevels() {
@@ -203,12 +173,7 @@ const FinderTableRow = memo(function FinderTableRow({
       <span className={styles.marketCell}>{row.market ? <b className={row.market === 'blackMarket' ? styles.bmBadge : styles.royalBadge}>{row.market === 'blackMarket' ? 'BM' : 'RY'}</b> : '—'}</span>
       <span className={styles.focusCell}>{formatNumber(row.focusCost, { maximumFractionDigits: 0 })}</span>
     </button>
-    {expanded && <div className={styles.rowDetail}>
-      {!row.complete && <span className={styles.missingNotice}>{missingTitle}</span>}
-      {row.partialQuality && <span className={styles.partialNotice}>{locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}</span>}
-      {isUseful && <span>{locale === 'es' ? 'Retorno' : 'Return'}: {formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {locale === 'es' ? 'Venta' : 'Sale'}: {row.market === 'royal' ? 'Royal' : 'Black Market'} · {formatPriceAge(row.saleUpdatedAt, locale)}</span>}
-      <button onClick={() => onOpenCalculator(row)}>{locale === 'es' ? 'Abrir calculadora de este objeto' : 'Open this item in calculator'}</button>
-    </div>}
+    {expanded && <FinderExpandedRowDetail row={row} locale={locale} selectedReturnRate={selectedReturnRate} onOpenCalculator={() => onOpenCalculator(row)} />}
   </div>;
 });
 
@@ -228,6 +193,8 @@ export default function ProfitFinder() {
     calculatorPreferences,
   } = useApp();
   const locale = calculatorPreferences.locale;
+  const [calculationNow, setCalculationNow] = useState(0);
+  useEffect(() => { setCalculationNow(Date.now()); }, []);
   const [liveQuotes, setLiveQuotes] = useState<ScopedMarketQuotes>({});
   const [unavailableQuotes, setUnavailableQuotes] = useState<Set<string>>(() => new Set());
   const [buyOrderQuotes, setBuyOrderQuotes] = useState<Record<string, { value: number; updatedAt: string }>>({});
@@ -275,6 +242,45 @@ export default function ProfitFinder() {
   const [candidatesReady, setCandidatesReady] = useState(false);
   const [priorityRows, setPriorityRows] = useState<FinderRow[]>([]);
   const [priorityRowsReady, setPriorityRowsReady] = useState(false);
+  const calculationWorker = useRef<Worker | null>(null);
+  const workerJobs = useRef(new Map<string, WorkerJob>());
+  const nextWorkerJobId = useRef(0);
+
+  useEffect(() => {
+    if (typeof Worker === 'undefined') return;
+    const worker = new Worker(new URL('../workers/profitFinder.worker.ts', import.meta.url), { type: 'module' });
+    const jobs = workerJobs.current;
+    calculationWorker.current = worker;
+    worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      const message = event.data;
+      const job = jobs.get(message.jobId);
+      if (!job) return;
+      if (message.type === 'rows') {
+        const rows = message.rows.flatMap(({ itemId, values }) => {
+          const candidate = job.candidateById.get(itemId);
+          return candidate ? [{ candidate, ...values }] : [];
+        });
+        job.onRows(rows);
+      } else {
+        jobs.delete(message.jobId);
+        if (message.type === 'done') job.onDone();
+        else job.onError();
+      }
+    };
+    worker.onerror = (event) => {
+      for (const [jobId, job] of jobs) {
+        worker.postMessage({ type: 'cancel', jobId });
+        jobs.delete(jobId);
+        job.onError();
+      }
+      event.preventDefault();
+    };
+    return () => {
+      worker.terminate();
+      calculationWorker.current = null;
+      jobs.clear();
+    };
+  }, []);
 
   useEffect(() => () => {
     if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current);
@@ -489,172 +495,17 @@ export default function ProfitFinder() {
   }, [hasHydratedStorage, candidatesReady, server, priceRequestIds, refreshToken, marketQuotes, candidates, selectedItem?.id]);
 
   const allQuotes = useMemo(() => ({ ...marketQuotes, ...liveQuotes }), [marketQuotes, liveQuotes]);
-  const priceFor = useCallback((itemId: string, market: MarketDestination, city: string, q: number) => {
-    const key = priceKey(itemId, market, city, q, server);
-    const manual = allManualSellPrices[key];
-    if (typeof manual === 'number' && manual > 0) return { value: manual, updatedAt: '', city, source: 'manual' as const };
-    if (unavailableQuotes.has(key)) return null;
-    const quote = allQuotes[key];
-    // Keep stale quotes visible with their original AODP timestamp; freshness only
-    // affects whether the row is counted as profitable.
-    if (quote) return { value: quote.value, updatedAt: quote.updatedAt, city, source: quote.side };
-    const historyEntries = history[`${server}::${itemId}::${city}::${q}`] ?? [];
-    const historyPoint = historyEntries.flatMap((entry) => entry.data ?? [])
-      .filter((point) => point.avg_price > 0 && withinAge(point.timestamp, maxAgeDays))
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
-    return historyPoint ? { value: historyPoint.avg_price, updatedAt: historyPoint.timestamp, city, source: 'history' as const } : null;
-  }, [allManualSellPrices, allQuotes, history, maxAgeDays, server, unavailableQuotes]);
+  const calculationContext = useMemo<FinderCalculationContext>(() => ({
+    allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides,
+    allManualSellPrices, unavailableQuotes, materialCityMode, materialCity, materialOrder, quality,
+    activeSpecs, selectedReturnRate, quantity, returnMode: calculatorPreferences.returnMode,
+    premium, returnLocation, sellDestination, locale, maxAgeDays, now: calculationNow,
+  }), [allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides, allManualSellPrices, unavailableQuotes, materialCityMode, materialCity, materialOrder, quality, activeSpecs, selectedReturnRate, quantity, calculatorPreferences.returnMode, premium, returnLocation, sellDestination, locale, maxAgeDays, calculationNow]);
 
-  const calculateCandidateRow = useCallback((candidate: FinderCandidate): FinderRow => {
-    const { item, tier, enchant } = candidate;
-    const recipe = getFallbackRecipe(item.id);
-    const marketPrices: Record<string, number> = {};
-    const materialTimestamps: string[] = [];
-
-    for (const material of recipe) {
-      const materialCities = materialCityMode === 'specific' ? [materialCity] : CITIES;
-      const materialOffers = materialCities.flatMap((city) => {
-        if (materialOrder === 'buy') {
-          const buyQuote = buyOrderQuotes[JSON.stringify([material.id, city, 1])];
-          return buyQuote && buyQuote.value > 0 && withinAge(buyQuote.updatedAt, maxAgeDays)
-            ? [{ value: buyQuote.value, city, updatedAt: buyQuote.updatedAt }]
-            : [];
-        }
-        const quote = allQuotes[priceKey(material.id, 'royal', city, 1, server)]
-          ?? marketQuotes[priceKey(material.id, 'royal', city, 1, server)];
-        return quote && quote.side === 'sell' && withinAge(quote.updatedAt, maxAgeDays)
-          ? [{ value: quote.value, city, updatedAt: quote.updatedAt }]
-          : [];
-      }).sort((a, b) => a.value - b.value);
-      const chosen = materialOffers[0];
-      if (chosen) {
-        marketPrices[normalizeId(material.id)] = chosen.value;
-        materialTimestamps.push(chosen.updatedAt);
-      } else {
-        const cachedPrice = Number((itemOverrides[item.id] ?? {})[normalizeId(material.id)]);
-        if (cachedPrice > 0) continue;
-        if (isArtifactLikeMaterial(material.id) && artifactPrices[normalizeId(material.id)] > 0) continue;
-        if (getResourceField(normalizeId(material.id))) continue;
-      }
-    }
-
-    const citySaleQuotes = CITIES.flatMap((city) => QUALITY_VALUES.flatMap((q) => {
-      const quote = priceFor(item.id, 'royal', city, q);
-      return quote && quote.source !== 'buy' ? [{ q, quote }] : [];
-    }));
-    const bmSaleQuotes = QUALITY_VALUES.flatMap((q) => {
-      const quote = priceFor(item.id, 'blackMarket', BLACK_MARKET, q);
-      return quote && quote.source !== 'sell' ? [{ q, quote }] : [];
-    });
-
-    const royalQualityPrices: Partial<Record<1 | 2 | 3 | 4 | 5, number>> = {};
-    const royalQualityByCity: Record<string, Partial<Record<1 | 2 | 3 | 4 | 5, number>>> = {};
-    for (const { q, quote } of citySaleQuotes) {
-      royalQualityByCity[quote.city] ??= {};
-      royalQualityByCity[quote.city][q as 1 | 2 | 3 | 4 | 5] = quote.value;
-      const previous = royalQualityPrices[q as 1 | 2 | 3 | 4 | 5];
-      if (previous === undefined || quote.value < previous) royalQualityPrices[q as 1 | 2 | 3 | 4 | 5] = quote.value;
-    }
-    const bmQualityPrices: Partial<Record<1 | 2 | 3 | 4 | 5, number>> = {};
-    for (const { q, quote } of bmSaleQuotes) bmQualityPrices[q as 1 | 2 | 3 | 4 | 5] = quote.value;
-
-    const calculateEstimate = (market: MarketDestination) => {
-      if (quality !== 'expected') {
-        const q = Number(quality) as 1 | 2 | 3 | 4 | 5;
-        const selected = market === 'royal' ? royalQualityByCity : null;
-        if (market === 'royal') {
-          const offers = Object.entries(selected ?? {}).flatMap(([city, prices]) => prices[q] ? [{ city, value: prices[q]! }] : []);
-          if (!offers.length) return { price: null, city: '', updatedAt: '', partial: false };
-          const offer = offers.reduce((best, row) => row.value < best.value ? row : best);
-          const meta = priceFor(item.id, 'royal', offer.city, q);
-          return { price: offer.value, city: offer.city, updatedAt: meta?.updatedAt ?? '', partial: false };
-        }
-        const offer = bmSaleQuotes.find((entry) => entry.q === q);
-        return offer ? { price: offer.quote.value, city: BLACK_MARKET, updatedAt: offer.quote.updatedAt, partial: false } : { price: null, city: '', updatedAt: '', partial: false };
-      }
-
-      if (market === 'royal') {
-        const byCity = Object.entries(royalQualityByCity).map(([city, prices]) => {
-          const estimate = getExpectedSalePriceEstimate(item, activeSpecs, prices);
-          const updatedAt = QUALITY_VALUES.map((q) => priceFor(item.id, 'royal', city, q)?.updatedAt ?? '')
-            .filter(Boolean).sort((a, b) => a.localeCompare(b))[0] ?? '';
-          return { ...estimate, city, updatedAt };
-        }).filter((entry) => entry.price > 0);
-        const chosen = byCity.reduce<(typeof byCity)[number] | null>((best, row) => (!best || row.price < best.price ? row : best), null);
-        return chosen ? { price: chosen.price, city: chosen.city, updatedAt: chosen.updatedAt, partial: chosen.isPartial } : { price: null, city: '', updatedAt: '', partial: false };
-      }
-      const estimate = getExpectedSalePriceEstimate(item, activeSpecs, bmQualityPrices);
-      const updatedAt = QUALITY_VALUES.map((q) => priceFor(item.id, 'blackMarket', BLACK_MARKET, q)?.updatedAt ?? '')
-        .filter(Boolean).sort((a, b) => a.localeCompare(b))[0] ?? '';
-      return estimate.price > 0 ? { price: estimate.price, city: BLACK_MARKET, updatedAt, partial: estimate.isPartial } : { price: null, city: '', updatedAt: '', partial: false };
-    };
-
-    const royalSale = calculateEstimate('royal');
-    const blackSale = calculateEstimate('blackMarket');
-    const itemReturnRate = selectedReturnRate;
-    const costResult = calculateCrafting({
-      materials: recipe,
-      resources,
-      artifactPrices,
-      priceOverrides: itemOverrides[item.id] ?? {},
-      marketPrices,
-      salePrice: 0,
-      returnRate: itemReturnRate,
-      taxRate: 0,
-      itemQuantity: Math.max(1, quantity),
-      returnMode: calculatorPreferences.returnMode,
-    });
-    const comparison = calculateMarketCraftingComparison({
-      materials: recipe,
-      resources,
-      artifactPrices,
-      priceOverrides: itemOverrides[item.id] ?? {},
-      marketPrices,
-      returnRate: itemReturnRate,
-      itemQuantity: Math.max(1, quantity),
-      returnMode: calculatorPreferences.returnMode,
-      royalSalePrice: sellDestination === 'blackMarket' ? null : royalSale.price,
-      blackMarketSalePrice: sellDestination === 'royal' ? null : blackSale.price,
-      premium,
-    });
-    const complete = costResult.isComplete;
-    const winner = complete ? comparison.winner : null;
-    const winningResult = winner === 'royal' ? comparison.royal : winner === 'blackMarket' ? comparison.blackMarket : null;
-    const winningSale = winner === 'royal' ? royalSale : winner === 'blackMarket' ? blackSale : null;
-    const partialQuality = Boolean(winningSale?.partial);
-    const city = returnLocation === 'city'
-      ? materialCity
-      : returnLocation === 'hideout'
-        ? (locale === 'es' ? 'Escondite' : 'Hideout')
-        : (locale === 'es' ? 'Ciudad con bono' : 'City bonus');
-    const winningCity = winningSale?.city || city;
-    const historyEntries = history[`${server}::${item.id}::${winningCity}::${typeof quality === 'number' ? quality : 1}`] ?? [];
-    const sold = winningCity === BLACK_MARKET
-      ? calculateAverageSoldPerDay(historyEntries, BLACK_MARKET, typeof quality === 'number' ? quality : 1)
-      : calculateAverageSoldPerDay(historyEntries, winningCity, typeof quality === 'number' ? quality : 1);
-    const saleUpdatedAt = winningSale?.updatedAt ?? '';
-    const quoteFreshness = withinAge(saleUpdatedAt, maxAgeDays) ? getPriceFreshness(saleUpdatedAt) : 'stale';
-    const materialUpdatedAt = materialTimestamps.sort((a, b) => (parseMarketTimestamp(a) ?? Infinity) - (parseMarketTimestamp(b) ?? Infinity))[0] ?? '';
-    return {
-      candidate,
-      market: winner,
-      salePrice: winningSale?.price ?? null,
-      saleCity: winningCity,
-      saleUpdatedAt,
-      materialCost: costResult.rawTotalCost,
-      materialUpdatedAt,
-      profit: winningResult?.gananciaNeta ?? 0,
-      margin: winningResult?.margenGanancia ?? 0,
-      focusCost: getAdjustedFocusCost(item, tier, enchant, activeSpecs),
-      soldPerDay: sold.average,
-      soldDays: sold.days,
-      complete,
-      missingMaterials: costResult.missingMaterials,
-      partialQuality,
-      profitable: Boolean(winningResult && winningResult.gananciaNeta > 0 && winningResult.isComplete && !partialQuality && quoteFreshness !== 'stale' && quoteFreshness !== 'missing'),
-      quoteFreshness,
-    };
-  }, [allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides, materialCityMode, materialCity, materialOrder, priceFor, quality, activeSpecs, selectedReturnRate, quantity, calculatorPreferences.returnMode, premium, returnLocation, sellDestination, locale, maxAgeDays]);
+  const calculateCandidateRow = useCallback((candidate: FinderCandidate): FinderRow => ({
+    candidate,
+    ...calculateFinderRowValues(candidate, calculationContext),
+  }), [calculationContext]);
 
   const deferredQuery = useDeferredValue(query);
   const filterQuery = searchNormalize(deferredQuery);
@@ -735,11 +586,19 @@ export default function ProfitFinder() {
       return;
     }
     let isCancelled = false;
+    const activeWorkerJobs = workerJobs.current;
     let cursor = 0;
     let timer = 0;
     const calculated: FinderRow[] = [];
     setPriorityRows([]);
     setPriorityRowsReady(false);
+    const commit = () => {
+      if (isCancelled) return;
+      startTransition(() => {
+        setPriorityRows(calculated);
+        setPriorityRowsReady(true);
+      });
+    };
     const processChunk = () => {
       if (isCancelled) return;
       const chunkStart = cursor;
@@ -751,54 +610,92 @@ export default function ProfitFinder() {
       if (cursor < priorityCandidates.length) {
         timer = window.setTimeout(processChunk, 0);
       } else {
-        startTransition(() => {
-          setPriorityRows(calculated);
-          setPriorityRowsReady(true);
-        });
+        commit();
       }
     };
-    processChunk();
+    const worker = calculationWorker.current;
+    if (worker) {
+      const jobId = `priority-${nextWorkerJobId.current++}`;
+      activeWorkerJobs.set(jobId, {
+        candidates: priorityCandidates,
+        candidateById: new Map(priorityCandidates.map((candidate) => [candidate.item.id, candidate])),
+        onRows: (rows) => { if (!isCancelled) calculated.push(...rows); },
+        onDone: commit,
+        onError: () => { calculated.length = 0; cursor = 0; processChunk(); },
+      });
+      worker.postMessage({
+        type: 'calculate', jobId, context: calculationContext,
+        candidates: priorityCandidates.map(({ item, tier, enchant }) => ({ item, tier, enchant })),
+      });
+    } else processChunk();
     return () => {
       isCancelled = true;
       window.clearTimeout(timer);
+      for (const [jobId, job] of activeWorkerJobs) {
+        if (job.candidates === priorityCandidates) {
+          activeWorkerJobs.delete(jobId);
+          worker?.postMessage({ type: 'cancel', jobId });
+        }
+      }
     };
-  }, [hasHydratedStorage, candidatesReady, priorityCandidates, calculateCandidateRow]);
+  }, [hasHydratedStorage, candidatesReady, priorityCandidates, calculateCandidateRow, calculationContext]);
   const backgroundCandidates = useMemo(() => candidates.filter(({ item }) => !priorityCandidateIds.has(item.id)), [candidates, priorityCandidateIds]);
   const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
-  const calculateCandidateRowRef = useRef(calculateCandidateRow);
-  useEffect(() => {
-    calculateCandidateRowRef.current = calculateCandidateRow;
-  }, [calculateCandidateRow]);
   useEffect(() => {
     if (!hasHydratedStorage || hasNarrowingFilter || backgroundCandidates.length === 0 || backgroundRecalcVersion === 0) {
       setBackgroundRows([]);
       return;
     }
     let isCancelled = false;
+    const activeWorkerJobs = workerJobs.current;
     let cursor = 0;
     const calculated: FinderRow[] = [];
     let timer = 0;
+    const commit = () => {
+      if (isCancelled) return;
+      startTransition(() => setBackgroundRows(calculated));
+      setBestCommitVersion((version) => version + 1);
+    };
     const processChunk = () => {
       if (isCancelled) return;
       const chunkStart = cursor;
       const deadline = performance.now() + ROW_CALCULATION_SLICE_MS;
       while (cursor < backgroundCandidates.length && (cursor === chunkStart || performance.now() < deadline)) {
-        calculated.push(calculateCandidateRowRef.current(backgroundCandidates[cursor]));
+        calculated.push(calculateCandidateRow(backgroundCandidates[cursor]));
         cursor += 1;
       }
       if (cursor < backgroundCandidates.length) {
         timer = window.setTimeout(processChunk, 0);
       } else {
-        startTransition(() => setBackgroundRows(calculated));
-        setBestCommitVersion((version) => version + 1);
+        commit();
       }
     };
-    timer = window.setTimeout(processChunk, 0);
+    const worker = calculationWorker.current;
+    if (worker) {
+      const jobId = `background-${nextWorkerJobId.current++}`;
+      activeWorkerJobs.set(jobId, {
+        candidates: backgroundCandidates,
+        candidateById: new Map(backgroundCandidates.map((candidate) => [candidate.item.id, candidate])),
+        onRows: (rows) => { if (!isCancelled) calculated.push(...rows); },
+        onDone: commit,
+        onError: () => { calculated.length = 0; cursor = 0; processChunk(); },
+      });
+      worker.postMessage({
+        type: 'calculate', jobId, context: calculationContext,
+        candidates: backgroundCandidates.map(({ item, tier, enchant }) => ({ item, tier, enchant })),
+      });
+    } else timer = window.setTimeout(processChunk, 0);
     return () => {
       isCancelled = true;
       window.clearTimeout(timer);
+      for (const [jobId, job] of activeWorkerJobs) {
+        if (job.candidates === backgroundCandidates) {
+          activeWorkerJobs.delete(jobId);
+          worker?.postMessage({ type: 'cancel', jobId });
+        }
+      }
     };
-  }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion]);
+  }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContext]);
   const rows = useMemo(() => hasNarrowingFilter ? priorityRows : [...priorityRows, ...backgroundRows], [hasNarrowingFilter, priorityRows, backgroundRows]);
 
   const eligibleHistoryRequests = useMemo(() => rows
@@ -1003,23 +900,29 @@ export default function ProfitFinder() {
           <span>{useFocus ? (locale === 'es' ? 'Con enfoque' : 'With focus') : (locale === 'es' ? 'Sin enfoque' : 'No focus')}</span>
           <button onClick={() => setExpandedConfig((value) => !value)} aria-expanded={expandedConfig}>{expandedConfig ? (locale === 'es' ? 'Cerrar' : 'Close') : (locale === 'es' ? 'Editar' : 'Edit')}</button>
         </div>
-        {expandedConfig && <div className={styles.configGrid}>
-          <label>{locale === 'es' ? 'Ubicación de crafteo' : 'Crafting location'}<StyledSelect ariaLabel={locale === 'es' ? 'Ubicación de crafteo' : 'Crafting location'} value={returnLocation} onChange={(value) => setReturnLocation(value as ReturnLocation)} options={[{ value: 'bonus', label: locale === 'es' ? 'Ciudad con bonus por objeto' : 'Item city bonus' }, { value: 'city', label: locale === 'es' ? 'Ciudad sin bonus' : 'City, no bonus' }, { value: 'hideout', label: locale === 'es' ? 'Escondite' : 'Hideout' }]} /></label>
-          <label>{locale === 'es' ? 'Bonus diario' : 'Daily bonus'}<StyledSelect ariaLabel={locale === 'es' ? 'Bonus diario' : 'Daily bonus'} value={dailyBonus} onChange={(value) => setDailyBonus(Number(value))} options={[{ value: '0', label: locale === 'es' ? 'Ninguno' : 'None' }, { value: '10', label: '+10%' }, { value: '20', label: '+20%' }]} /></label>
-          <label>{locale === 'es' ? 'Origen de specs' : 'Specs source'}<StyledSelect ariaLabel={locale === 'es' ? 'Origen de specs' : 'Specs source'} value={specsSource} onChange={(value) => setSpecsSource(value as 'max' | 'mine')} options={[{ value: 'mine', label: locale === 'es' ? 'Mi spec' : 'My specs' }, { value: 'max', label: locale === 'es' ? 'Máx.' : 'Max' }]} /></label>
-          <label>{locale === 'es' ? 'Materiales: cotización' : 'Materials: quote type'}<StyledSelect ariaLabel={locale === 'es' ? 'Materiales: cotización' : 'Materials: quote type'} value={materialOrder} onChange={(value) => setMaterialOrder(value as MaterialOrder)} options={[{ value: 'sell', label: locale === 'es' ? 'Órdenes de venta' : 'Sell orders' }, { value: 'buy', label: locale === 'es' ? 'Órdenes de compra' : 'Buy orders' }]} /></label>
-          <label>{locale === 'es' ? 'Comprar materiales en' : 'Buy materials in'}<StyledSelect ariaLabel={locale === 'es' ? 'Comprar materiales en' : 'Buy materials in'} value={materialCityMode} onChange={(value) => setMaterialCityMode(value as 'cheapest' | 'specific')} options={[{ value: 'cheapest', label: locale === 'es' ? 'Ciudad más barata' : 'Cheapest city' }, { value: 'specific', label: locale === 'es' ? 'Ciudad concreta' : 'Specific city' }]} /></label>
-          {materialCityMode === 'specific' && <label>{locale === 'es' ? 'Ciudad' : 'City'}<StyledSelect ariaLabel={locale === 'es' ? 'Ciudad' : 'City'} value={materialCity} onChange={setMaterialCity} options={CITIES.map((city) => ({ value: city, label: city }))} /></label>}
-          <label>{locale === 'es' ? 'Vender en' : 'Sell in'}<StyledSelect ariaLabel={locale === 'es' ? 'Vender en' : 'Sell in'} value={sellDestination} onChange={(value) => setSellDestination(value as SellDestination)} options={[{ value: 'best', label: locale === 'es' ? 'Mejor de Royal / BM' : 'Best of Royal / BM' }, { value: 'royal', label: 'Royal' }, { value: 'blackMarket', label: 'Black Market' }]} /></label>
-          <label>{locale === 'es' ? 'Calidad de venta' : 'Sale quality'}<StyledSelect ariaLabel={locale === 'es' ? 'Calidad de venta' : 'Sale quality'} value={quality} onChange={(value) => setQuality(value === 'expected' ? 'expected' : Number(value))} options={[{ value: 'expected', label: locale === 'es' ? 'Esperada (calidades disponibles)' : 'Expected (available qualities)' }, ...QUALITY_VALUES.map((value) => ({ value: String(value), label: locale === 'es' ? `Calidad ${value}` : `Quality ${value}` }))]} /></label>
-          <label>{locale === 'es' ? 'Antigüedad máxima' : 'Maximum quote age'}<StyledSelect ariaLabel={locale === 'es' ? 'Antigüedad máxima' : 'Maximum quote age'} value={maxAgeDays} onChange={(value) => setMaxAgeDays(Number(value))} options={[1, 3, 7, 14, 30, 40].map((days) => ({ value: String(days), label: `${days} ${locale === 'es' ? 'días' : 'days'}` }))} /></label>
-          <label>{locale === 'es' ? 'Ventana Sold / day' : 'Sold / day window'}<StyledSelect ariaLabel={locale === 'es' ? 'Ventana Sold / day' : 'Sold / day window'} value={soldWindowDays} onChange={(value) => setSoldWindowDays(Number(value))} options={[7, 14, 30, 40].map((days) => ({ value: String(days), label: `${days} ${locale === 'es' ? 'días' : 'days'}` }))} /></label>
-          <label>{locale === 'es' ? 'Ordenar por' : 'Sort by'}<StyledSelect ariaLabel={locale === 'es' ? 'Ordenar por' : 'Sort by'} value={sortBy} onChange={(value) => { setSortBy(value as SortBy); setSortDirection(value === 'materials' || value === 'focus' ? 'asc' : 'desc'); }} options={[{ value: 'profit', label: locale === 'es' ? 'Beneficio' : 'Profit' }, { value: 'margin', label: locale === 'es' ? '% de beneficio' : 'Profit %' }, { value: 'sold', label: 'Sold / day' }, { value: 'materials', label: locale === 'es' ? 'Materiales' : 'Materials' }, { value: 'sale', label: locale === 'es' ? 'Se vende por' : 'Sells for' }, { value: 'focus', label: locale === 'es' ? 'Enfoque' : 'Focus' }, { value: 'market', label: locale === 'es' ? 'Mercado' : 'Market' }]} /></label>
-          <label>{locale === 'es' ? 'Cantidad a craftear' : 'Craft quantity'}<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(Math.max(1, Number(event.target.value) || 1))} /></label>
-          <label>{locale === 'es' ? 'Límite de filas' : 'Row limit'}<StyledSelect ariaLabel={locale === 'es' ? 'Límite de filas' : 'Row limit'} value={limit} onChange={(value) => setLimit(Number(value))} options={[{ value: '100', label: '100' }, { value: '250', label: '250' }, { value: '500', label: '500' }, { value: '1000', label: '1,000' }, { value: '0', label: locale === 'es' ? 'Todos' : 'All' }]} /></label>
-          <label className={styles.checkLabel}><input type="checkbox" checked={useFocus} onChange={(event) => setUseFocus(event.target.checked)} />{locale === 'es' ? 'Usar enfoque' : 'Use focus'}</label>
-          <label className={styles.checkLabel}><input type="checkbox" checked={premium} onChange={(event) => setPremium(event.target.checked)} />Premium</label>
-        </div>}
+        {expandedConfig && <FinderConfigPanel
+          locale={locale}
+          values={{ returnLocation, dailyBonus, specsSource, materialOrder, materialCityMode, materialCity, sellDestination, quality, maxAgeDays, soldWindowDays, sortBy, quantity, limit, useFocus, premium }}
+          onChange={(key, value) => {
+            switch (key) {
+              case 'returnLocation': setReturnLocation(value as ReturnLocation); break;
+              case 'dailyBonus': setDailyBonus(Number(value)); break;
+              case 'specsSource': setSpecsSource(value as 'max' | 'mine'); break;
+              case 'materialOrder': setMaterialOrder(value as MaterialOrder); break;
+              case 'materialCityMode': setMaterialCityMode(value as 'cheapest' | 'specific'); break;
+              case 'materialCity': setMaterialCity(String(value)); break;
+              case 'sellDestination': setSellDestination(value as SellDestination); break;
+              case 'quality': setQuality(value === 'expected' ? 'expected' : Number(value)); break;
+              case 'maxAgeDays': setMaxAgeDays(Number(value)); break;
+              case 'soldWindowDays': setSoldWindowDays(Number(value)); break;
+              case 'sortBy': setSortBy(value as SortBy); setSortDirection(value === 'materials' || value === 'focus' ? 'asc' : 'desc'); break;
+              case 'quantity': setQuantity(Number(value)); break;
+              case 'limit': setLimit(Number(value)); break;
+              case 'useFocus': setUseFocus(Boolean(value)); break;
+              case 'premium': setPremium(Boolean(value)); break;
+            }
+          }}
+        />}
       </section>
 
       <section className={styles.listPanel}>
