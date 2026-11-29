@@ -2,9 +2,13 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { nanoid } from 'nanoid';
-import { AlbionItem, CATEGORIES, TreeItem, Server } from '@/lib/items';
+import { AlbionItem, CATEGORIES, CITIES, TreeItem, Server } from '@/lib/items';
 import { getFallbackRecipe } from '@/lib/fallbacks';
+import { isServer, makeMarketPriceKey, normalizeScopedMarketQuotes, type ScopedMarketQuote, type ScopedMarketQuotes, type MarketDestination } from '@/lib/marketPriceKeys';
 import type { Locale } from '@/lib/i18n';
+import type { ReturnCalculationMode } from '@/lib/calcEngine';
+import type { ReturnRateMode } from '@/lib/returnRates';
+import type { SaleExecution } from '@/lib/gameConstants';
 
 export interface PlannerMaterialSnapshot {
   id: string;
@@ -25,12 +29,19 @@ export interface PlannerItem {
   useFocus: boolean;
   blackMarket: boolean;
   taxRate: number;
+  premium?: boolean;
+  saleExecution?: SaleExecution;
+  returnMode?: ReturnCalculationMode;
+  stationItemValue?: number | null;
   materialsSnapshot: PlannerMaterialSnapshot[];
   materialPricesSnapshot: PlannerPriceSnapshot;
   isDone: boolean;
 }
 
 const ALL_TREE_ITEMS = CATEGORIES.flatMap((category) => category.subcategories.flatMap((subcategory) => subcategory.items));
+const ALL_CATALOG_ITEM_IDS = new Set(ALL_TREE_ITEMS.flatMap((treeItem) =>
+  Object.values(treeItem.tiers).flatMap((tierItems) => Object.values(tierItems).map((item) => item.id))
+));
 
 type QualityPriceMap = Partial<Record<1 | 2 | 3 | 4 | 5, number>>;
 
@@ -38,13 +49,20 @@ export interface MarketPriceMetadata {
   city: string;
   updatedAt: string;
   side: 'sell' | 'buy' | 'history';
+  buyUpdatedAt?: string;
+  sellUpdatedAt?: string;
+  source?: string;
+  region?: Server;
 }
 
 interface CalculatorPreferences {
   tax: number;
   usePremium: boolean;
   returnRate: number;
-  returnRateMode: 'city' | 'cityFocus' | 'hideout';
+  returnRateMode: ReturnRateMode;
+  returnMode: ReturnCalculationMode;
+  saleExecution: SaleExecution;
+  stationRatePer100Nutrition: number | null;
   hideoutQuality: number;
   hideoutPower: number;
   hideoutFocus: boolean;
@@ -54,7 +72,7 @@ interface CalculatorPreferences {
   locale: Locale;
 }
 
-export type AppView = 'calculator' | 'planner' | 'flipper' | 'refiner' | 'enchanter' | 'cooking';
+export type AppView = 'calculator' | 'planner';
 
 export type ResourceRow = {
   tier: string;
@@ -64,10 +82,11 @@ export type ResourceRow = {
   cuero: number;
 };
 
-type JournalRow = { tier: string; buy: number; sell: number };
+export type JournalRow = { tier: string; buy: number; sell: number; editedAt?: string; source?: 'manual' | 'api'; buySource?: 'manual' | 'api'; sellSource?: 'manual' | 'api'; buyUpdatedAt?: string; sellUpdatedAt?: string };
 type JournalType = { name: string; subtitle: string; icon: string; rows: JournalRow[] };
 
 const MARKET_PRICES_KEY = 'albion_market_prices_v2';
+const NAVIGATION_STATE_KEY = 'mochi_navigation_state_v1';
 
 const STORAGE_KEYS = {
   planner: 'planner_items',
@@ -76,6 +95,7 @@ const STORAGE_KEYS = {
   specs: 'manual_specs',
   artifacts: 'manual_artifacts',
   calculatorPrefs: 'calculator_preferences',
+  itemValues: 'manual_item_values_v1',
   sidebarCollapsed: 'sidebar_collapsed',
 } as const;
 
@@ -97,7 +117,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function normalizePriceRecord(value: unknown): Record<string, number> {
   if (!isRecord(value)) return {};
   return Object.fromEntries(Object.entries(value).filter(([, price]) => (
-    typeof price === 'number' && Number.isFinite(price) && price >= 0
+    typeof price === 'number' && Number.isFinite(price) && price > 0
+  ))) as Record<string, number>;
+}
+
+function parseScopedManualPriceKey(key: string) {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (!Array.isArray(parsed) || parsed.length !== 5) return null;
+    const [server, market, city, quality, itemId] = parsed;
+    if (!isServer(server) || (market !== 'royal' && market !== 'blackMarket')
+      || typeof city !== 'string' || !city
+      || !Number.isInteger(quality) || quality < 1 || quality > 5
+      || typeof itemId !== 'string' || !itemId) return null;
+    return { server, market: market as MarketDestination, city, quality, itemId };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeItemValues(value: unknown): Record<string, number> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, itemValue]) => (
+    typeof itemValue === 'number' && Number.isFinite(itemValue) && itemValue >= 0
   ))) as Record<string, number>;
 }
 
@@ -130,9 +172,16 @@ function normalizeCalculatorPreferences(value: unknown): CalculatorPreferences {
     tax: validNumber('tax', INITIAL_CALCULATOR_PREFERENCES.tax, 0, 100),
     usePremium: validBoolean('usePremium', INITIAL_CALCULATOR_PREFERENCES.usePremium),
     returnRate: validNumber('returnRate', INITIAL_CALCULATOR_PREFERENCES.returnRate, 0, 100),
-    returnRateMode: ['city', 'cityFocus', 'hideout'].includes(String(stored.returnRateMode))
-      ? stored.returnRateMode as CalculatorPreferences['returnRateMode']
-      : INITIAL_CALCULATOR_PREFERENCES.returnRateMode,
+    returnRateMode: stored.returnRateMode === 'hideout'
+      ? 'hideout'
+      : stored.returnRateMode === 'cityFocus' || stored.returnRateMode === 'cityNoBonusFocus'
+        ? 'cityFocus'
+        : 'city',
+    returnMode: stored.returnMode === 'conservative' ? 'conservative' : 'expected',
+    saleExecution: stored.saleExecution === 'instant' ? 'instant' : 'sellOrder',
+    stationRatePer100Nutrition: typeof stored.stationRatePer100Nutrition === 'number' && Number.isFinite(stored.stationRatePer100Nutrition) && stored.stationRatePer100Nutrition >= 0
+      ? stored.stationRatePer100Nutrition
+      : null,
     hideoutQuality: validNumber('hideoutQuality', INITIAL_CALCULATOR_PREFERENCES.hideoutQuality, 1, 6),
     hideoutPower: validNumber('hideoutPower', INITIAL_CALCULATOR_PREFERENCES.hideoutPower, 1, 9),
     hideoutFocus: validBoolean('hideoutFocus', INITIAL_CALCULATOR_PREFERENCES.hideoutFocus),
@@ -161,11 +210,15 @@ function normalizePlannerItems(items: unknown): PlannerItem[] {
         ...item,
         quantity: Number.isFinite(item.quantity) && item.quantity > 0 ? item.quantity : 1,
         salePriceSnapshot: Number.isFinite(item.salePriceSnapshot) ? item.salePriceSnapshot : 0,
-        returnRate: Number.isFinite(item.returnRate) ? item.returnRate : 24.8,
+        returnRate: Number.isFinite(item.returnRate) ? item.returnRate : 15.3,
         craftingLocation: item.craftingLocation === 'hideout' ? 'hideout' : 'city',
         useFocus: Boolean(item.useFocus),
         blackMarket: Boolean(item.blackMarket),
         taxRate: Number.isFinite(item.taxRate) ? item.taxRate : 6.5,
+        premium: typeof item.premium === 'boolean' ? item.premium : true,
+        saleExecution: item.saleExecution === 'instant' ? 'instant' : 'sellOrder',
+        returnMode: item.returnMode === 'conservative' ? 'conservative' : 'expected',
+        stationItemValue: typeof item.stationItemValue === 'number' && Number.isFinite(item.stationItemValue) ? item.stationItemValue : null,
         isDone: Boolean(item.isDone),
         materialsSnapshot: materialsSnapshot.length > 0 ? materialsSnapshot : getFallbackRecipe(item.item.id),
         materialPricesSnapshot:
@@ -251,8 +304,11 @@ const INITIAL_JOURNALS: JournalType[] = [
 const INITIAL_CALCULATOR_PREFERENCES: CalculatorPreferences = {
   tax: 6.5,
   usePremium: true,
-  returnRate: 24.8,
+  returnRate: 15.3,
   returnRateMode: 'city',
+  returnMode: 'expected',
+  saleExecution: 'sellOrder',
+  stationRatePer100Nutrition: null,
   hideoutQuality: 5,
   hideoutPower: 5,
   hideoutFocus: false,
@@ -312,6 +368,7 @@ function normalizeJournals(value: unknown): JournalType[] {
 }
 
 interface AppContextType {
+  hasHydratedStorage: boolean;
   selectedItem: AlbionItem | null;
   setSelectedItem: (item: AlbionItem | null) => void;
   selectedTreeItem: TreeItem | null;
@@ -331,6 +388,8 @@ interface AppContextType {
   setJournals: React.Dispatch<React.SetStateAction<JournalType[]>>;
   artifactPrices: Record<string, number>;
   setArtifactPrices: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+  itemValues: Record<string, number>;
+  setItemValues: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   specs: Record<string, number>;
   setSpecs: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   calculatorPreferences: CalculatorPreferences;
@@ -349,9 +408,12 @@ interface AppContextType {
   setMarketPriceMetadata: React.Dispatch<React.SetStateAction<Record<string, MarketPriceMetadata>>>;
   allMarketQualityPrices: Record<string, QualityPriceMap>;
   setAllMarketQualityPrices: React.Dispatch<React.SetStateAction<Record<string, QualityPriceMap>>>;
+  marketQuotes: ScopedMarketQuotes;
+  setMarketQuotes: React.Dispatch<React.SetStateAction<ScopedMarketQuotes>>;
 }
 
 const AppContext = createContext<AppContextType>({
+  hasHydratedStorage: false,
   selectedItem: null,
   setSelectedItem: () => {},
   selectedTreeItem: null,
@@ -371,6 +433,8 @@ const AppContext = createContext<AppContextType>({
   setJournals: () => INITIAL_JOURNALS,
   artifactPrices: {},
   setArtifactPrices: () => ({}),
+  itemValues: {},
+  setItemValues: () => ({}),
   specs: {},
   setSpecs: () => ({}),
   calculatorPreferences: INITIAL_CALCULATOR_PREFERENCES,
@@ -389,6 +453,8 @@ const AppContext = createContext<AppContextType>({
   setMarketPriceMetadata: () => {},
   allMarketQualityPrices: {},
   setAllMarketQualityPrices: () => {},
+  marketQuotes: {},
+  setMarketQuotes: () => {},
 });
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -405,6 +471,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [resources, setResources] = useState<ResourceRow[]>(INITIAL_RESOURCES);
   const [journals, setJournals] = useState<JournalType[]>(INITIAL_JOURNALS);
   const [artifactPrices, setArtifactPrices] = useState<Record<string, number>>({});
+  const [itemValues, setItemValues] = useState<Record<string, number>>({});
   const [specs, setSpecs] = useState<Record<string, number>>({});
   const [calculatorPreferences, setCalculatorPreferences] = useState<CalculatorPreferences>(INITIAL_CALCULATOR_PREFERENCES);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -414,6 +481,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [allMarketPrices, setAllMarketPrices] = useState<Record<string, number>>({});
   const [marketPriceMetadata, setMarketPriceMetadata] = useState<Record<string, MarketPriceMetadata>>({});
   const [allMarketQualityPrices, setAllMarketQualityPrices] = useState<Record<string, QualityPriceMap>>({});
+  const [marketQuotes, setMarketQuotes] = useState<ScopedMarketQuotes>({});
   const [hasHydratedStorage, setHasHydratedStorage] = useState(false);
 
   useEffect(() => {
@@ -421,23 +489,91 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setResources(normalizeResources(readStoredValue(STORAGE_KEYS.resources, INITIAL_RESOURCES)));
     setJournals(normalizeJournals(readStoredValue(STORAGE_KEYS.journals, INITIAL_JOURNALS)));
     setArtifactPrices(normalizePriceRecord(readStoredValue(STORAGE_KEYS.artifacts, {})));
+    setItemValues(normalizeItemValues(readStoredValue(STORAGE_KEYS.itemValues, {})));
     setSpecs(normalizePriceRecord(readStoredValue(STORAGE_KEYS.specs, {})));
-    setCalculatorPreferences(normalizeCalculatorPreferences(readStoredValue(STORAGE_KEYS.calculatorPrefs, INITIAL_CALCULATOR_PREFERENCES)));
+    const storedPreferences = readStoredValue<unknown>(STORAGE_KEYS.calculatorPrefs, INITIAL_CALCULATOR_PREFERENCES);
+    setCalculatorPreferences(normalizeCalculatorPreferences(storedPreferences));
     setSidebarCollapsed(readStoredValue<boolean>(STORAGE_KEYS.sidebarCollapsed, false) === true);
     const storedTheme: unknown = readStoredValue('theme', 'mochi');
     setTheme(typeof storedTheme === 'string' && ['mochi', 'midnight', 'matcha', 'sakura'].includes(storedTheme) ? storedTheme : 'mochi');
-    setAllMarketPrices(normalizePriceRecord(readStoredValue(MARKET_PRICES_KEY, {})));
+    const storedNavigation = readStoredValue<unknown>(NAVIGATION_STATE_KEY, null);
+    if (isRecord(storedNavigation)) {
+      const storedItemId = typeof storedNavigation.selectedItemId === 'string' ? storedNavigation.selectedItemId : null;
+      const storedItem = storedItemId
+        ? ALL_TREE_ITEMS.flatMap((treeItem) => Object.values(treeItem.tiers).flatMap((tierItems) => Object.values(tierItems)))
+          .find((item) => item.id === storedItemId) ?? null
+        : null;
+      const validViews: AppView[] = ['calculator', 'planner'];
+      setSelectedItem(storedItem);
+      setCurrentView(validViews.includes(storedNavigation.currentView as AppView) ? storedNavigation.currentView as AppView : 'calculator');
+    }
+    const legacyMarketPrices = normalizePriceRecord(readStoredValue(MARKET_PRICES_KEY, {}));
+    setAllMarketPrices(legacyMarketPrices);
     const storedMetadata = readStoredValue<unknown>('albion_market_price_metadata_v1', {});
-    setMarketPriceMetadata(isRecord(storedMetadata) ? storedMetadata as Record<string, MarketPriceMetadata> : {});
+    const metadataRecord = isRecord(storedMetadata) ? storedMetadata as Record<string, MarketPriceMetadata> : {};
+    setMarketPriceMetadata(metadataRecord);
+
+    const migratedQuotes = normalizeScopedMarketQuotes(readStoredValue('albion_market_quotes_scoped_v1', {}));
+    for (const [itemId, value] of Object.entries(legacyMarketPrices)) {
+      if (!ALL_CATALOG_ITEM_IDS.has(itemId)) continue;
+      const metadata = metadataRecord[itemId];
+      if (!metadata || !isServer(metadata.region) || !metadata.city || !metadata.updatedAt) continue;
+      const market: MarketDestination | null = metadata.city === 'Black Market'
+        ? metadata.side === 'buy' || metadata.side === 'history' ? 'blackMarket' : null
+        : metadata.side === 'sell' && CITIES.includes(metadata.city) ? 'royal' : null;
+      if (!market) continue;
+      const quote: ScopedMarketQuote = {
+        server: metadata.region,
+        market,
+        city: metadata.city,
+        quality: 1,
+        itemId,
+        value,
+        updatedAt: metadata.updatedAt,
+        side: metadata.side,
+        ...(metadata.source ? { source: metadata.source } : {}),
+      };
+      const key = makeMarketPriceKey(quote.server, quote.market, quote.city, quote.quality, quote.itemId);
+      if (!migratedQuotes[key]) migratedQuotes[key] = quote;
+    }
+    setMarketQuotes(migratedQuotes);
     
     const manualData = readStoredValue('albion_calculator_manual_data_v2_albion_printer_match', { overrides: {}, sellPrices: {} });
     setItemOverrides(isRecord(manualData.overrides)
       ? Object.fromEntries(Object.entries(manualData.overrides).map(([id, prices]) => [id, normalizePriceRecord(prices)]))
       : {});
-    setAllManualSellPrices(normalizePriceRecord(manualData.sellPrices));
+    const legacySellPrices = isRecord(manualData) && isRecord(manualData.sellPrices) ? manualData.sellPrices : {};
+    const manualPrices: Record<string, number> = {};
+    for (const [storedKey, price] of Object.entries(legacySellPrices)) {
+      if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) continue;
+      const scoped = parseScopedManualPriceKey(storedKey);
+      if (scoped) {
+        manualPrices[storedKey] = price;
+        continue;
+      }
+      if (!ALL_CATALOG_ITEM_IDS.has(storedKey)) continue;
+      const metadata = metadataRecord[storedKey];
+      if (!metadata || !isServer(metadata.region) || !metadata.city || !metadata.updatedAt) continue;
+      const market: MarketDestination | null = metadata.city === 'Black Market'
+        ? metadata.side === 'buy' || metadata.side === 'history' ? 'blackMarket' : null
+        : metadata.side === 'sell' && CITIES.includes(metadata.city) ? 'royal' : null;
+      const savedMarket = isRecord(storedPreferences) && typeof storedPreferences.blackMarket === 'boolean'
+        ? storedPreferences.blackMarket ? 'blackMarket' : 'royal'
+        : null;
+      if (!market || market !== savedMarket) continue;
+      const city = metadata.city;
+      const key = makeMarketPriceKey(metadata.region, market, city, 1, storedKey);
+      manualPrices[key] = price;
+    }
+    setAllManualSellPrices(manualPrices);
 
     setHasHydratedStorage(true);
   }, []);
+
+  useEffect(() => {
+    if (!hasHydratedStorage) return;
+    localStorage.setItem(NAVIGATION_STATE_KEY, JSON.stringify({ selectedItemId: selectedItem?.id ?? null, currentView }));
+  }, [hasHydratedStorage, selectedItem?.id, currentView]);
 
   useEffect(() => {
     if (!hasHydratedStorage) return;
@@ -463,6 +599,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!hasHydratedStorage) return;
     localStorage.setItem(STORAGE_KEYS.artifacts, JSON.stringify(artifactPrices));
   }, [hasHydratedStorage, artifactPrices]);
+
+  useEffect(() => {
+    if (!hasHydratedStorage) return;
+    localStorage.setItem(STORAGE_KEYS.itemValues, JSON.stringify(itemValues));
+  }, [hasHydratedStorage, itemValues]);
 
   useEffect(() => {
     if (!hasHydratedStorage) return;
@@ -496,6 +637,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!hasHydratedStorage) return;
     localStorage.setItem('albion_market_price_metadata_v1', JSON.stringify(marketPriceMetadata));
   }, [hasHydratedStorage, marketPriceMetadata]);
+
+  useEffect(() => {
+    if (!hasHydratedStorage) return;
+    localStorage.setItem('albion_market_quotes_scoped_v1', JSON.stringify(marketQuotes));
+  }, [hasHydratedStorage, marketQuotes]);
 
   const addPlannerItem = useCallback((item: Omit<PlannerItem, 'id'>) => {
     const newItem = { ...item, id: nanoid() };
@@ -533,6 +679,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AppContext.Provider value={{
+      hasHydratedStorage,
       selectedItem, setSelectedItem,
       selectedTreeItem, setSelectedTreeItem,
       server, setServer,
@@ -541,6 +688,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resources, setResources,
       journals, setJournals,
       artifactPrices, setArtifactPrices,
+      itemValues, setItemValues,
       specs, setSpecs,
       calculatorPreferences, setCalculatorPreferences,
       sidebarCollapsed, setSidebarCollapsed,
@@ -550,6 +698,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       allMarketPrices, setAllMarketPrices,
       marketPriceMetadata, setMarketPriceMetadata,
       allMarketQualityPrices, setAllMarketQualityPrices,
+      marketQuotes, setMarketQuotes,
     }}>
       {children}
     </AppContext.Provider>

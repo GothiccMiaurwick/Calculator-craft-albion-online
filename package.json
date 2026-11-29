@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:unit": "node --require ./tests/helpers/node-compat.cjs ./node_modules/tsx/dist/cli.mjs --test tests/unit/*.test.ts",
+    "test": "npm run qa",
     "test:e2e": "node --require ./tests/helpers/playwright-env.cjs ./tests/run-e2e.cjs",
     "qa": "npm run test:unit && npx tsc --noEmit && npm run lint && npm run build && npm run test:e2e",
     "comparar": "node comparativa/collect.mjs"

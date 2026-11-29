@@ -24,13 +24,10 @@ import {
 } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import { useApp, PlannerItem } from '@/lib/AppContext';
-import { fetchPrices, formatSilver } from '@/lib/api';
-import { CITIES, getItemImageUrl } from '@/lib/items';
+import { formatNumber } from '@/lib/numberFormat';
+import { getItemImageUrl } from '@/lib/items';
 import {
-  aggregateMaterialPurchaseQuantities,
   calculateCrafting,
-  getRequiredPurchaseQuantity,
-  isArtifactLikeMaterial,
   isArtifactMaterial,
   isReturnEligibleMaterial,
   isSpecialIngredientMaterial,
@@ -40,6 +37,7 @@ import { getAdjustedFocusCost } from '@/lib/craftingSpecs';
 import { getFallbackRecipe } from '@/lib/fallbacks';
 import { getArtifactNameByBaseId, getDisplayLocale, getItemName, getJournalDisplayName, getJournalWorkerName, getMaterialName, t } from '@/lib/i18n';
 import { getJournalCapacity, getJournalProgress, getJournalType } from '@/lib/journals';
+import { GAME_CONSTANTS } from '@/lib/gameConstants';
 import AddCraftModal from './AddCraftModal';
 import clsx from 'clsx';
 import styles from './Planner.module.css';
@@ -122,17 +120,17 @@ function getPlannerMaterialLabel(id: string, locale: 'es' | 'en'): string {
   return getMaterialName(id, locale);
 }
 
-function formatCompact(value: number, localeCode: string): string {
-  return Math.abs(value) >= 1000 ? formatSilver(value) : value.toLocaleString(localeCode);
+function formatDisplayValue(value: number): string {
+  return formatNumber(value, { maximumFractionDigits: 2 });
 }
 
-function formatExactValue(value: number, localeCode: string): string {
-  return Math.round(Math.abs(value)).toLocaleString(localeCode);
+function formatExactValue(value: number): string {
+  return formatNumber(Math.round(Math.abs(value)));
 }
 
-function formatSignedExactValue(value: number, localeCode: string): string {
+function formatSignedExactValue(value: number): string {
   const rounded = Math.round(value);
-  const formatted = Math.abs(rounded).toLocaleString(localeCode);
+  const formatted = formatNumber(Math.abs(rounded));
   if (rounded > 0) return `+${formatted}`;
   if (rounded < 0) return `-${formatted}`;
   return formatted;
@@ -172,26 +170,24 @@ function getJournalImageId(type: string, tier: number) {
   return `T${tier}_${journalBase}_EMPTY`;
 }
 
-function formatWholeQuantity(value: number, localeCode: string) {
-  return Math.ceil(value).toLocaleString(localeCode);
+function formatWholeQuantity(value: number) {
+  return formatNumber(Math.ceil(value));
 }
 
-function formatNumberInput(value: number, localeCode: string) {
-  return value.toLocaleString(localeCode);
+function formatNumberInput(value: number) {
+  return formatNumber(value, { maximumFractionDigits: 2 });
 }
 
 function FormattedPlannerInput({
   value,
   onChange,
-  localeCode,
   className,
 }: {
   value: number;
   onChange: (value: number) => void;
-  localeCode: string;
   className: string;
 }) {
-  const [localValue, setLocalValue] = useState(() => formatNumberInput(value || 0, localeCode));
+  const [localValue, setLocalValue] = useState(() => formatNumberInput(value || 0));
 
   return (
     <input
@@ -210,7 +206,7 @@ function FormattedPlannerInput({
       onBlur={() => {
         const parsed = parseInt(localValue, 10) || 0;
         onChange(parsed);
-        setLocalValue(formatNumberInput(parsed, localeCode));
+        setLocalValue(formatNumberInput(parsed));
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
@@ -236,8 +232,7 @@ function getWeightForMaterial(id: string): number {
 export default function Planner() {
   const { 
     plannerItems, addPlannerItem, updatePlannerItem, removePlannerItem, clearPlannerItems,
-    calculatorPreferences, resources, artifactPrices, journals, specs,
-    itemOverrides, allManualSellPrices, allMarketPrices, server
+    calculatorPreferences, journals, specs, setCalculatorPreferences
   } = useApp();
   const locale = calculatorPreferences.locale;
   const localeCode = getDisplayLocale(locale);
@@ -343,76 +338,6 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
     localStorage.setItem(SAVED_TALLERES_KEY, JSON.stringify(talleres));
   }
 
-  // 1. Sync global resource prices into each planner item's snapshot
-  useEffect(() => {
-    plannerItems.forEach((item) => {
-      const materials = getFallbackRecipe(item.item.id);
-
-      const materialPricesSnapshot: Record<string, number> = {};
-      let hasChanges = false;
-
-      materials.forEach((mat) => {
-        const currentPrice = resolvePrice(mat.id, resources, artifactPrices, {}, allMarketPrices);
-        const snapshotPrice = item.materialPricesSnapshot?.[mat.id] ?? 0;
-
-        materialPricesSnapshot[mat.id] = currentPrice;
-
-        if (currentPrice !== snapshotPrice) {
-          hasChanges = true;
-        }
-      });
-
-      if (hasChanges) {
-        updatePlannerItem(item.id, {
-          materialsSnapshot: materials,
-          materialPricesSnapshot,
-        });
-      }
-    });
-  }, [plannerItems, updatePlannerItem, resources, artifactPrices, allMarketPrices]);
-
-  // 2. Fetch missing market prices for special ingredients if needed
-  useEffect(() => {
-    const syncSpecialMaterialPrices = async () => {
-      for (const item of plannerItems) {
-        const snapshot = Array.isArray(item.materialsSnapshot) ? item.materialsSnapshot : [];
-        const materials = snapshot.length > 0 ? snapshot : getFallbackRecipe(item.item.id);
-
-        const marketPricedMats = materials.filter(m => isArtifactLikeMaterial(m.id) || (!m.id.includes('METALBAR') && !m.id.includes('LEATHER') && !m.id.includes('PLANKS') && !m.id.includes('FIBER') && !m.id.includes('CLOTH')));
-        if (marketPricedMats.length === 0) continue;
-
-        const missingIds = marketPricedMats.map(m => m.id).filter(id => (item.materialPricesSnapshot?.[id] ?? 0) === 0);
-        if (missingIds.length === 0) continue;
-
-        try {
-          const prices = await fetchPrices(missingIds, server, CITIES);
-          if (prices && prices.length > 0) {
-            const newSnapshot = { ...(item.materialPricesSnapshot || {}) };
-            let updated = false;
-
-            prices.forEach(p => {
-              if (p.quality === 1 && (p.sell_price_min > 0 || p.buy_price_max > 0)) {
-                const val = p.sell_price_min || p.buy_price_max;
-                if (newSnapshot[p.item_id] !== val) {
-                  newSnapshot[p.item_id] = val;
-                  updated = true;
-                }
-              }
-            });
-
-            if (updated) {
-              updatePlannerItem(item.id, { materialPricesSnapshot: newSnapshot });
-            }
-          }
-        } catch (e) {
-          console.error("Failed to fetch special material prices for planner", e);
-        }
-      }
-    };
-
-    void syncSpecialMaterialPrices();
-  }, [plannerItems, updatePlannerItem, resources, artifactPrices, server]);
-
   const scrollToSection = (section: 'planificador' | 'materiales' | 'resumen') => {
     setActiveTab(section);
 
@@ -434,31 +359,34 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
 
   const plannerRows = useMemo(() => {
     return plannerItems.map((pi) => {
-      const materials = getFallbackRecipe(pi.item.id);
+      const materials = Array.isArray(pi.materialsSnapshot) && pi.materialsSnapshot.length > 0
+        ? pi.materialsSnapshot
+        : getFallbackRecipe(pi.item.id);
       const priceSnapshot = pi.materialPricesSnapshot || {};
-      const plannerMarketPrices = { ...priceSnapshot, ...allMarketPrices };
-      const salePrice = allManualSellPrices[pi.item.id] ?? pi.salePriceSnapshot;
+      const salePrice = pi.salePriceSnapshot;
+      const rowSaleExecution = pi.saleExecution ?? calculatorPreferences.saleExecution;
+      const rowBaseTaxRate = Number.isFinite(pi.taxRate) ? pi.taxRate : calculatorPreferences.tax;
       
       const calc = calculateCrafting({
         materials,
-        resources,
-        artifactPrices,
-        priceOverrides: itemOverrides[pi.item.id] || {},
-        marketPrices: plannerMarketPrices,
+        resources: [],
+        artifactPrices: {},
+        priceOverrides: {},
+        marketPrices: priceSnapshot,
         salePrice,
         returnRate: pi.returnRate,
-        taxRate: calculatorPreferences.tax, // Use global preference
+        returnMode: pi.returnMode ?? calculatorPreferences.returnMode,
+        taxRate: rowBaseTaxRate,
+        saleExecution: rowSaleExecution,
+        listingFeeRate: rowSaleExecution === 'instant' ? 0 : GAME_CONSTANTS.marketplace.listingSetupFeePct,
         itemQuantity: pi.quantity,
+        stationItemValue: pi.stationItemValue,
+        stationRatePer100Nutrition: calculatorPreferences.stationRatePer100Nutrition,
       });
 
       const materialBreakdown = materials.map((mat) => {
-        const unitPrice = resolvePrice(mat.id, resources, artifactPrices, itemOverrides[pi.item.id] || {}, plannerMarketPrices);
-        const totalQty = getRequiredPurchaseQuantity(
-          mat.quantity,
-          pi.quantity,
-          pi.returnRate,
-          isReturnEligibleMaterial(mat.id)
-        );
+        const unitPrice = resolvePrice(mat.id, [], {}, {}, priceSnapshot);
+        const totalQty = mat.quantity * pi.quantity;
         return {
           ...mat,
           unitPrice,
@@ -469,48 +397,38 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
       });
 
       const journalProgress = getJournalProgress(pi.item, pi.tier, pi.enchant, pi.quantity);
-      const realInversion = materialBreakdown.reduce((sum, mat) => sum + mat.totalCost, 0);
-      
-      // Theoretical Inversion (No buffer) — used for per-item profit and ROI to match Albion Printer
-      const theoreticalInversion = materialBreakdown.reduce((sum, mat) => {
-        const netQty = mat.quantity * pi.quantity * (isReturnEligibleMaterial(mat.id) ? (1 - pi.returnRate / 100) : 1);
-        return sum + mat.unitPrice * netQty;
-      }, 0);
-
-      const rowRevenue = salePrice * pi.quantity;
-      const rowTax = rowRevenue * (pi.taxRate / 100);
-      const realProfit = rowRevenue - rowTax - realInversion;
-      const theoreticalProfit = rowRevenue - rowTax - theoreticalInversion;
 
       return {
         ...pi,
         salePrice,
         calc,
-        realInversion,
-        theoreticalInversion,
-        realProfit,
-        theoreticalProfit,
+        realInversion: calc.initialCash,
+        theoreticalInversion: calc.netExpectedCost,
+        theoreticalProfit: calc.gananciaNeta,
+        realProfit: calc.gananciaNeta,
+        initialCash: calc.initialCash,
+        netExpectedCost: calc.netExpectedCost,
+        stationFee: calc.stationFee,
+        stationFeeIncluded: calc.stationFeeIncluded,
         journalProgress,
         materialBreakdown,
         totalSaleValue: salePrice * pi.quantity,
         totalFocus: pi.useFocus ? getAdjustedFocusCost(pi.item, pi.tier, pi.enchant, specs) * pi.quantity : 0,
       };
     });
-  }, [plannerItems, resources, artifactPrices, specs, calculatorPreferences.tax, allManualSellPrices, itemOverrides, allMarketPrices]);
+  }, [plannerItems, specs, calculatorPreferences]);
 
   const activeRows = plannerRows.filter(row => !row.isDone);
 
   const materialTotals = useMemo(() => {
-    const materialInputs = activeRows.flatMap((row) => row.materialBreakdown.map((mat) => ({
-      id: mat.id,
-      perCraftQuantity: mat.quantity,
-      itemQuantity: row.quantity,
-      returnRate: row.returnRate,
-      returnEligible: isReturnEligibleMaterial(mat.id),
-    })));
+    const totals = new Map<string, number>();
+    activeRows.forEach((row) => {
+      row.materialBreakdown.forEach((mat) => {
+        totals.set(mat.id, (totals.get(mat.id) ?? 0) + mat.totalQty);
+      });
+    });
 
-    return aggregateMaterialPurchaseQuantities(materialInputs)
-      .map(({ id, quantity }) => {
+    return Array.from(totals, ([id, quantity]) => {
         const tierInfo = getTierInfo(id);
         return {
           id,
@@ -522,10 +440,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
           isEligible: isReturnEligibleMaterial(id),
         };
       })
-      .map((entry) => ({
-        ...entry,
-        buyQty: Math.ceil(entry.quantity),
-      }))
+      .map((entry) => ({ ...entry, buyQty: Math.ceil(entry.quantity) }))
       .sort((a, b) => b.tier - a.tier || b.enchant - a.enchant || a.label.localeCompare(b.label));
   }, [activeRows, locale]);
 
@@ -578,7 +493,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
       const buyQuantity = exactQuantity > 0 ? Math.ceil(exactQuantity) : 0;
 
       // Albion Printer: Apply tax to journal sell price for profit calculation
-      const taxRate = calculatorPreferences.tax / 100;
+      const taxRate = (calculatorPreferences.tax + (calculatorPreferences.saleExecution === 'sellOrder' ? GAME_CONSTANTS.marketplace.listingSetupFeePct : 0)) / 100;
       const netSellPrice = entry.sell * (1 - taxRate);
       const profitPerJournal = netSellPrice - entry.buy;
       const totalProfit = buyQuantity * profitPerJournal;
@@ -601,7 +516,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
 
     // Realized Profit = Revenue from FULL journals (Net of Tax) - Cost of ALL purchased journals
     const realizedProfit = details.reduce((sum, entry) => {
-      const taxRate = calculatorPreferences.tax / 100;
+      const taxRate = (calculatorPreferences.tax + (calculatorPreferences.saleExecution === 'sellOrder' ? GAME_CONSTANTS.marketplace.listingSetupFeePct : 0)) / 100;
       const netSell = entry.sell * (1 - taxRate);
       // Albion Printer: Net Journal Profit = (SellPrice * 0.935 - BuyPrice) * FullJournals
       return sum + (entry.fullQuantity * (netSell - entry.buy));
@@ -614,15 +529,16 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
       profit,
       realizedProfit,
     };
-  }, [activeRows, journals, calculatorPreferences.tax]);
+  }, [activeRows, journals, calculatorPreferences.tax, calculatorPreferences.saleExecution]);
 
-  const totalItemInvestment = activeRows.reduce((sum, row) => sum + row.realInversion, 0);
+  const totalItemInvestment = activeRows.reduce((sum, row) => sum + row.initialCash, 0);
 
   // Item-only theoretical net profit (matches the 1,728,793 target)
   const itemOnlyNetProfit = activeRows.reduce((sum, row) => sum + row.calc.gananciaNeta, 0);
 
   const totalPlannerInvestment = totalItemInvestment + journalSummary.buyTotal;
   const totalExtraInvestment = totalPlannerInvestment + extraCosts;
+  const totalNetExpectedCost = activeRows.reduce((sum, row) => sum + row.calc.netExpectedCost, 0) + journalSummary.buyTotal;
 
   const totalFocus = activeRows.reduce((sum, row) => sum + row.totalFocus, 0);
 
@@ -653,7 +569,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
   }, 0);
 
   const journalWeight = journalSummary.details.reduce((sum, journal) => {
-    return sum + journal.fullQuantity * (JOURNAL_WEIGHTS[journal.tier] ?? 0.1);
+    return sum + journal.buyQuantity * (JOURNAL_WEIGHTS[journal.tier] ?? 0.1);
   }, 0);
 
   const transportWeight = rawMaterialWeight + rawArtifactWeight + journalWeight;
@@ -813,7 +729,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               <div className={styles.focoIconWrap}><Zap size={14} fill="currentColor" /></div>
               <div className={styles.focoText}>
                 <span className={styles.focoLabel}>{t(locale, 'focusUsed')}</span>
-                <span className={styles.focoValue}>{formatCompact(totalFocus, localeCode)}</span>
+                <span className={styles.focoValue}>{formatDisplayValue(totalFocus)}</span>
               </div>
             </div>
           </div>
@@ -854,7 +770,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               return (
                 <div key={row.id} className={styles.itemRow} style={{ opacity: row.isDone ? 0.5 : 1 }}>
                   <div className={styles.itemMain}>
-                    <img src={getItemImageUrl(row.item.id)} alt="" className={styles.itemImg} />
+                    <img src={getItemImageUrl(row.item.id)} alt="" className={styles.itemImg} width={64} height={64} loading="lazy" />
                     <div className={styles.itemMeta}>
                       <span className={styles.itemName}>{getItemName(row.item, locale).toUpperCase()}</span>
                       <div className={styles.itemTags}>
@@ -865,7 +781,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                           <input
                             type="number"
                             className={styles.rrEditInput}
-                            value={row.returnRate}
+                            value={Number(row.returnRate.toFixed(1))}
                             min={0}
                             max={100}
                             step={0.1}
@@ -892,7 +808,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                   <div className={styles.matList}>
                     {row.materialBreakdown.slice(0, 3).map((mat) => (
                       <div key={mat.id} className={styles.matLine}>
-                      {formatWholeQuantity(mat.totalQty, localeCode)} x {getPlannerMaterialLabel(mat.id, locale)} ({getTierInfo(mat.id).label})
+                      {formatWholeQuantity(mat.totalQty)} x {getPlannerMaterialLabel(mat.id, locale)} ({getTierInfo(mat.id).label})
                       </div>
                     ))}
                     <div className={styles.rrBadge}>
@@ -905,12 +821,20 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
 
                   <div className={styles.profitCol}>
                     <span className={clsx(styles.profitValue, row.calc.gananciaNeta >= 0 ? styles.green : styles.red)}>
-                      {formatSignedExactValue(row.calc.gananciaNeta, localeCode)}
+                      {formatSignedExactValue(row.calc.gananciaNeta)}
                     </span>
                     <span className={styles.profitSub}>
                       {row.salePrice > 0
-                        ? `${formatCompact(row.salePrice, localeCode)} ${locale === 'es' ? 'c/u' : 'each'}`
+                        ? `${formatDisplayValue(row.salePrice)} ${locale === 'es' ? 'c/u' : 'each'}`
                         : t(locale, 'noSalePrice')}
+                    </span>
+                    <span className={styles.profitSub}>
+                      {locale === 'es' ? 'Efectivo inicial' : 'Initial cash'}: {formatDisplayValue(row.calc.initialCash)} · {locale === 'es' ? 'neto esperado' : 'expected net'}: {formatDisplayValue(row.calc.netExpectedCost)}
+                    </span>
+                    <span className={styles.profitSub}>
+                      {row.stationFeeIncluded
+                        ? `${locale === 'es' ? 'Tarifa estación' : 'Station fee'}: ${formatDisplayValue(row.stationFee ?? 0)}`
+                        : (locale === 'es' ? 'Tarifa estación sin incluir (falta Item Value o fee)' : 'Station fee excluded (missing Item Value or rate)')}
                     </span>
                   </div>
 
@@ -943,7 +867,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               <div className={clsx(styles.sumIconWrap, styles.sumIconCyan)}><Wallet size={20} /></div>
               <div className={styles.sumDetails}>
                 <span className={styles.sumLabel}>{t(locale, 'investment')}</span>
-                <span className={styles.sumValue}>{formatExactValue(totalItemInvestment, localeCode)}</span>
+                <span className={styles.sumValue}>{formatExactValue(totalItemInvestment)}</span>
               </div>
             </div>
             <div className={styles.sumCard}>
@@ -951,7 +875,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               <div className={styles.sumDetails}>
                 <span className={styles.sumLabel}>{t(locale, 'netProfit')}</span>
                 <span className={clsx(styles.sumValue, itemOnlyNetProfit >= 0 ? styles.green : styles.red)}>
-                  {formatSignedExactValue(itemOnlyNetProfit, localeCode)}
+                  {formatSignedExactValue(itemOnlyNetProfit)}
                 </span>
               </div>
             </div>
@@ -959,7 +883,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               <div className={clsx(styles.sumIconWrap, styles.sumIconPurple)}><ReceiptText size={20} /></div>
               <div className={styles.sumDetails}>
                 <span className={styles.sumLabel}>ROI</span>
-                <span className={styles.sumValue}>{roi.toFixed(1)}%</span>
+                <span className={styles.sumValue}>{formatNumber(roi, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</span>
               </div>
             </div>
           </div>
@@ -983,7 +907,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                       <div key={mat.id} className={styles.groupRow}>
                         <div className={styles.groupInfo}>
                           <div className={styles.imgWrap} onClick={() => toggleMarked(mat.id)}>
-                            <img src={getItemImageUrl(getMaterialImageId(mat.id))} className={clsx(styles.groupImg, markedItems[mat.id] && styles.imgDim)} alt="" />
+                            <img src={getItemImageUrl(getMaterialImageId(mat.id))} className={clsx(styles.groupImg, markedItems[mat.id] && styles.imgDim)} alt="" width={64} height={64} loading="lazy" />
                             {markedItems[mat.id] && <div className={styles.markOverlay} />}
                             {animItems[mat.id] && STAR_DIRS.map(([dx, dy], i) => (
                       <span key={i} className={styles.starPart} style={getStarStyle(dx, dy, i)}><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffd700"><path d="M12 2l1.5 5.5L17 3l-2 6.5 6-1.5-5.5 3L18 14l-6-1-1 6-1-6-6 1 4.5-3.5L3 8l6 1.5L7 3l3.5 4.5z"/></svg></span>
@@ -994,7 +918,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                             <span className={styles.groupTier}>{mat.tierLabel}</span>
                           </div>
                         </div>
-                        <span className={styles.groupQty}>{formatWholeQuantity(mat.quantity, localeCode)}</span>
+                        <span className={styles.groupQty}>{formatWholeQuantity(mat.quantity)}</span>
                       </div>
                     ))}
                   </div>
@@ -1012,7 +936,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               {groupedMaterials.artefactos.length > 0 ? groupedMaterials.artefactos.map((mat) => (
                 <div key={mat.id} className={styles.artifactCard}>
                   <div className={styles.imgWrap} onClick={() => toggleMarked(mat.id)}>
-                    <img src={getItemImageUrl(getMaterialImageId(mat.id))} className={clsx(styles.artifactImg, markedItems[mat.id] && styles.imgDim)} alt="" />
+                    <img src={getItemImageUrl(getMaterialImageId(mat.id))} className={clsx(styles.artifactImg, markedItems[mat.id] && styles.imgDim)} alt="" width={64} height={64} loading="lazy" />
                     {markedItems[mat.id] && <div className={styles.markOverlay} />}
                     {animItems[mat.id] && STAR_DIRS.map(([dx, dy], i) => (
                       <span key={i} className={styles.starPart} style={getStarStyle(dx, dy, i)}><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffd700"><path d="M12 2l1.5 5.5L17 3l-2 6.5 6-1.5-5.5 3L18 14l-6-1-1 6-1-6-6 1 4.5-3.5L3 8l6 1.5L7 3l3.5 4.5z"/></svg></span>
@@ -1022,7 +946,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <span className={styles.artifactName}>{mat.label}</span>
                     <span className={styles.artifactTier}>({mat.tierLabel})</span>
                   </div>
-                  <span className={styles.artifactQty}>{formatWholeQuantity(mat.quantity, localeCode)}x</span>
+                  <span className={styles.artifactQty}>{formatWholeQuantity(mat.quantity)}x</span>
                 </div>
               )) : (
                 <div className={styles.panelEmpty}>{t(locale, 'noArtifactsNeeded')}</div>
@@ -1039,7 +963,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               {groupedMaterials.especiales.length > 0 ? groupedMaterials.especiales.map((mat) => (
                 <div key={mat.id} className={styles.artifactCard}>
                   <div className={styles.imgWrap} onClick={() => toggleMarked(mat.id)}>
-                    <img src={getItemImageUrl(getMaterialImageId(mat.id))} className={clsx(styles.artifactImg, markedItems[mat.id] && styles.imgDim)} alt="" />
+                    <img src={getItemImageUrl(getMaterialImageId(mat.id))} className={clsx(styles.artifactImg, markedItems[mat.id] && styles.imgDim)} alt="" width={64} height={64} loading="lazy" />
                     {markedItems[mat.id] && <div className={styles.markOverlay} />}
                     {animItems[mat.id] && STAR_DIRS.map(([dx, dy], i) => (
                       <span key={i} className={styles.starPart} style={getStarStyle(dx, dy, i)}><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffd700"><path d="M12 2l1.5 5.5L17 3l-2 6.5 6-1.5-5.5 3L18 14l-6-1-1 6-1-6-6 1 4.5-3.5L3 8l6 1.5L7 3l3.5 4.5z"/></svg></span>
@@ -1049,7 +973,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <span className={styles.artifactName}>{mat.label}</span>
                     <span className={styles.artifactTier}>({mat.tierLabel})</span>
                   </div>
-                  <span className={styles.artifactQty}>{formatWholeQuantity(mat.quantity, localeCode)}x</span>
+                  <span className={styles.artifactQty}>{formatWholeQuantity(mat.quantity)}x</span>
                 </div>
               )) : (
                 <div className={styles.panelEmpty}>{locale === 'es' ? 'SIN INGREDIENTES ESPECIALES' : 'NO SPECIAL INGREDIENTS REQUIRED'}</div>
@@ -1066,7 +990,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               {journalSummary.details.length > 0 ? journalSummary.details.map((journal) => (
                 <div key={journal.id} className={styles.artifactCard}>
                   <div className={styles.imgWrap} onClick={() => toggleMarked(journal.id)}>
-                    <img src={getItemImageUrl(getJournalImageId(journal.type, journal.tier))} className={clsx(styles.artifactImg, markedItems[journal.id] && styles.imgDim)} alt="" />
+                    <img src={getItemImageUrl(getJournalImageId(journal.type, journal.tier))} className={clsx(styles.artifactImg, markedItems[journal.id] && styles.imgDim)} alt="" width={64} height={64} loading="lazy" />
                     {markedItems[journal.id] && <div className={styles.markOverlay} />}
                     {animItems[journal.id] && STAR_DIRS.map(([dx, dy], i) => (
                       <span key={i} className={styles.starPart} style={getStarStyle(dx, dy, i)}><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffd700"><path d="M12 2l1.5 5.5L17 3l-2 6.5 6-1.5-5.5 3L18 14l-6-1-1 6-1-6-6 1 4.5-3.5L3 8l6 1.5L7 3l3.5 4.5z"/></svg></span>
@@ -1076,7 +1000,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <span className={styles.artifactName}>{getJournalDisplayName('', journal.type, locale)}</span>
                     <span className={styles.artifactTier}>(T{journal.tier})</span>
                   </div>
-                  <span className={styles.artifactQty}>{journal.buyQuantity.toLocaleString(localeCode)}x</span>
+                  <span className={styles.artifactQty}>{formatNumber(journal.buyQuantity)}x</span>
                 </div>
               )) : (
                 <div className={styles.panelEmpty}>{t(locale, 'noJournalsRequired')}</div>
@@ -1091,21 +1015,21 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
             </div>
             <div className={styles.journalSummaryLine}>
               <span>{t(locale, 'journalCostTotal')}</span>
-              <strong>{formatExactValue(journalSummary.buyTotal, localeCode)}</strong>
+              <strong>{formatExactValue(journalSummary.buyTotal)}</strong>
             </div>
             <div className={styles.journalSummaryLine}>
               <span>{t(locale, 'journalNetProfit')}</span>
               <strong className={journalSummary.profit >= 0 ? styles.green : styles.red}>
-                {formatSignedExactValue(journalSummary.profit, localeCode)}
+                {formatSignedExactValue(journalSummary.profit)}
               </strong>
             </div>
             {journalSummary.details.map((journal) => (
               <div key={journal.id} className={styles.journalSummaryLine}>
                 <span>
-                  {journal.exactQuantity.toLocaleString(localeCode, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x {getJournalDisplayName('', journal.type, locale)} / {getJournalWorkerName(journal.type, locale)} T{journal.tier}
+                  {formatNumber(journal.exactQuantity, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x {getJournalDisplayName('', journal.type, locale)} / {getJournalWorkerName(journal.type, locale)} T{journal.tier}
                 </span>
                 <strong className={journal.calculatedProfit >= 0 ? styles.green : styles.red}>
-                  {formatSignedExactValue(journal.calculatedProfit, localeCode)}
+                  {formatSignedExactValue(journal.calculatedProfit)}
                 </strong>
               </div>
             ))}
@@ -1127,28 +1051,28 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <div className={clsx(styles.sumIconWrap, styles.sumIconCyan)}><Boxes size={22} /></div>
                     <div className={styles.sumDetails}>
                       <span className={styles.sumLabel}>MATERIALS</span>
-                      <span className={styles.sumValue}>{rawMaterialWeight.toLocaleString(localeCode, { maximumFractionDigits: 1 })} KG</span>
+                      <span className={styles.sumValue}>{formatNumber(rawMaterialWeight, { maximumFractionDigits: 1 })} KG</span>
                     </div>
                   </div>
                   <div className={clsx(styles.sumCard, styles.weightSumCard)}>
                     <div className={clsx(styles.sumIconWrap, styles.sumIconPurple)}><Star size={22} /></div>
                     <div className={styles.sumDetails}>
                       <span className={styles.sumLabel}>ARTIFACTS</span>
-                      <span className={styles.sumValue}>{rawArtifactWeight.toLocaleString(localeCode, { maximumFractionDigits: 1 })} KG</span>
+                      <span className={styles.sumValue}>{formatNumber(rawArtifactWeight, { maximumFractionDigits: 1 })} KG</span>
                     </div>
                   </div>
                   <div className={clsx(styles.sumCard, styles.weightSumCard)}>
                     <div className={clsx(styles.sumIconWrap, styles.sumIconGreen)}><Book size={22} /></div>
                     <div className={styles.sumDetails}>
                       <span className={styles.sumLabel}>JOURNALS</span>
-                      <span className={styles.sumValue}>{journalWeight.toLocaleString(localeCode, { maximumFractionDigits: 1 })} KG</span>
+                      <span className={styles.sumValue}>{formatNumber(journalWeight, { maximumFractionDigits: 1 })} KG</span>
                     </div>
                   </div>
                   <div className={clsx(styles.sumCard, styles.weightSumCard, styles.weightSumTotal)}>
                     <div className={clsx(styles.sumIconWrap, styles.weightSumTotalIcon)}><Weight size={22} /></div>
                     <div className={styles.sumDetails}>
                       <span className={styles.sumLabel}>TOTAL</span>
-                      <span className={styles.sumValue}>{transportWeight.toLocaleString(localeCode, { maximumFractionDigits: 1 })} KG</span>
+                      <span className={styles.sumValue}>{formatNumber(transportWeight, { maximumFractionDigits: 1 })} KG</span>
                     </div>
                   </div>
                 </div>
@@ -1158,7 +1082,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <label>MOUNT</label>
                     <div className={styles.customSelect} onClick={() => setShowMountDropdown(!showMountDropdown)}>
                       <div className={styles.customSelectInner}>
-                        {selectedMount.itemId && <img src={getItemImageUrl(selectedMount.itemId)} className={styles.selectImg} alt="" />}
+                        {selectedMount.itemId && <img src={getItemImageUrl(selectedMount.itemId)} className={styles.selectImg} alt="" width={64} height={64} loading="lazy" />}
                         <span>{selectedMount.name}</span>
                       </div>
                       <ChevronDown size={14} />
@@ -1166,10 +1090,10 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                         <div className={styles.selectDropdown}>
                           {MOUNTS.map((mount, index) => (
                             <div key={mount.name} className={clsx(styles.selectOption, index === selectedMountIndex && styles.selectOptionActive)} onClick={(e) => { e.stopPropagation(); setSelectedMountIndex(index); setShowMountDropdown(false); }}>
-                              <img src={getItemImageUrl(mount.itemId)} className={styles.optionImg} alt="" />
+                              <img src={getItemImageUrl(mount.itemId)} className={styles.optionImg} alt="" width={64} height={64} loading="lazy" />
                               <div className={styles.optionMeta}>
                                 <span className={styles.optionName}>{mount.name}</span>
-                                <span className={styles.optionSub}>{((mount.capacity + selectedBag.bonus) * (1 + selectedFood.bonus)).toLocaleString(localeCode)} kg</span>
+                                <span className={styles.optionSub}>{formatNumber((mount.capacity + selectedBag.bonus) * (1 + selectedFood.bonus))} kg</span>
                               </div>
                             </div>
                           ))}
@@ -1181,7 +1105,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <label>BAG</label>
                     <div className={styles.customSelect} onClick={() => setShowBagDropdown(!showBagDropdown)}>
                       <div className={styles.customSelectInner}>
-                        {selectedBag.itemId ? <img src={getItemImageUrl(selectedBag.itemId)} className={styles.selectImg} alt="" /> : <div className={styles.selectImgPlaceholder} />}
+                        {selectedBag.itemId ? <img src={getItemImageUrl(selectedBag.itemId)} className={styles.selectImg} alt="" width={64} height={64} loading="lazy" /> : <div className={styles.selectImgPlaceholder} />}
                         <span>{selectedBag.name}</span>
                       </div>
                       <ChevronDown size={14} />
@@ -1189,10 +1113,10 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                         <div className={styles.selectDropdown}>
                           {BAG_OPTIONS.map((bag, index) => (
                             <div key={bag.name} className={clsx(styles.selectOption, index === selectedBagIndex && styles.selectOptionActive)} onClick={(e) => { e.stopPropagation(); setSelectedBagIndex(index); setShowBagDropdown(false); }}>
-                              {bag.itemId ? <img src={getItemImageUrl(bag.itemId)} className={styles.optionImg} alt="" /> : <div className={styles.optionImgPlaceholder} />}
+                              {bag.itemId ? <img src={getItemImageUrl(bag.itemId)} className={styles.optionImg} alt="" width={64} height={64} loading="lazy" /> : <div className={styles.optionImgPlaceholder} />}
                               <div className={styles.optionMeta}>
                                 <span className={styles.optionName}>{bag.name}</span>
-                                <span className={styles.optionSub}>{bag.bonus > 0 ? `+${bag.bonus.toLocaleString(localeCode)} kg` : '-'}</span>
+                                <span className={styles.optionSub}>{bag.bonus > 0 ? `+${formatNumber(bag.bonus)} kg` : '-'}</span>
                               </div>
                             </div>
                           ))}
@@ -1204,7 +1128,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     <label>FOOD</label>
                     <div className={styles.customSelect} onClick={() => setShowFoodDropdown(!showFoodDropdown)}>
                       <div className={styles.customSelectInner}>
-                        {selectedFood.itemId ? <img src={getItemImageUrl(selectedFood.itemId)} className={styles.selectImg} alt="" /> : <div className={styles.selectImgPlaceholder} />}
+                        {selectedFood.itemId ? <img src={getItemImageUrl(selectedFood.itemId)} className={styles.selectImg} alt="" width={64} height={64} loading="lazy" /> : <div className={styles.selectImgPlaceholder} />}
                         <span>{selectedFood.name}</span>
                       </div>
                       <ChevronDown size={14} />
@@ -1212,10 +1136,10 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                         <div className={styles.selectDropdown}>
                           {FOOD_OPTIONS.map((food, index) => (
                             <div key={food.name} className={clsx(styles.selectOption, index === selectedFoodIndex && styles.selectOptionActive)} onClick={(e) => { e.stopPropagation(); setSelectedFoodIndex(index); setShowFoodDropdown(false); }}>
-                              {food.itemId ? <img src={getItemImageUrl(food.itemId)} className={styles.optionImg} alt="" /> : <div className={styles.optionImgPlaceholder} />}
+                              {food.itemId ? <img src={getItemImageUrl(food.itemId)} className={styles.optionImg} alt="" width={64} height={64} loading="lazy" /> : <div className={styles.optionImgPlaceholder} />}
                               <div className={styles.optionMeta}>
                                 <span className={styles.optionName}>{food.name}</span>
-                                <span className={styles.optionSub}>{food.bonus > 0 ? `+${(food.bonus * 100).toLocaleString(localeCode)}%` : '-'}</span>
+                                <span className={styles.optionSub}>{food.bonus > 0 ? `+${formatNumber(food.bonus * 100)}%` : '-'}</span>
                               </div>
                             </div>
                           ))}
@@ -1235,22 +1159,22 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                     </div>
                     <div className={styles.weightProgressContainer}>
                       <div className={styles.mountWeightLabel}>
-                        {transportWeight.toLocaleString(localeCode, { maximumFractionDigits: 1 })} KG / {transportCapacity.toLocaleString(localeCode, { maximumFractionDigits: 0 })} KG
+                        {formatNumber(transportWeight, { maximumFractionDigits: 1 })} KG / {formatNumber(transportCapacity)} KG
                       </div>
                       <div className={styles.progressBar}>
-                        <div className={styles.progressFill} style={{ width: `${weightPercent}%` }}></div>
+                        <div className={styles.progressFill} style={{ transform: `scaleX(${weightPercent / 100})` }}></div>
                       </div>
                     </div>
                   </div>
                   <div className={styles.mountImages}>
                     {selectedMount.itemId && (
-                      <div className={styles.mountImgWrap}><img src={getItemImageUrl(selectedMount.itemId)} className={styles.squareImg} alt="" /></div>
+                      <div className={styles.mountImgWrap}><img src={getItemImageUrl(selectedMount.itemId)} className={styles.squareImg} alt="" width={64} height={64} loading="lazy" /></div>
                     )}
                     {selectedBag.itemId && (
-                      <div className={styles.bagImgWrap}><img src={getItemImageUrl(selectedBag.itemId)} className={styles.squareImg} alt="" /></div>
+                      <div className={styles.bagImgWrap}><img src={getItemImageUrl(selectedBag.itemId)} className={styles.squareImg} alt="" width={64} height={64} loading="lazy" /></div>
                     )}
                     {selectedFood.itemId && (
-                      <div className={styles.foodImgWrap}><img src={getItemImageUrl(selectedFood.itemId)} className={styles.squareImg} alt="" /></div>
+                      <div className={styles.foodImgWrap}><img src={getItemImageUrl(selectedFood.itemId)} className={styles.squareImg} alt="" width={64} height={64} loading="lazy" /></div>
                     )}
                   </div>
                 </div>
@@ -1268,11 +1192,11 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
             <div className={styles.artifactGrid}>
               {blackMarketRows.length > 0 ? blackMarketRows.map((row) => (
                 <div key={row.id} className={styles.artifactCard}>
-                  <img src={getItemImageUrl(row.item.id)} className={styles.artifactImg} alt="" />
+                  <img src={getItemImageUrl(row.item.id)} className={styles.artifactImg} alt="" width={64} height={64} loading="lazy" />
                   <div className={styles.artifactInfo}>
                     <span className={styles.artifactName}>{getCraftDisplayName(row, locale)}</span>
                     <span className={styles.artifactTier}>
-                      {row.quantity} {locale === 'es' ? 'u.' : 'units'} · {formatCompact(row.totalSaleValue, localeCode)}
+                      {formatNumber(row.quantity)} {locale === 'es' ? 'u.' : 'units'} · {formatDisplayValue(row.totalSaleValue)}
                     </span>
                   </div>
                   <span className={styles.marketBadge}>BM</span>
@@ -1291,6 +1215,17 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
 
             <div className={styles.finalRow}>
               <div className={styles.finalLeft}>
+                <ReceiptText size={20} color="#fc97b7" />
+                <div>
+                  <div className={styles.finalLabel}>{locale === 'es' ? 'Tarifa estación (S / 100 nutrición)' : 'Station fee (S / 100 nutrition)'}</div>
+                  <div className={styles.finalSub}>{locale === 'es' ? 'Se aplica cuando la fila tiene Item Value ingresado.' : 'Applied when the row has an Item Value.'}</div>
+                </div>
+              </div>
+              <input type="number" min="0" className={styles.finalInput} value={calculatorPreferences.stationRatePer100Nutrition ?? ''} onChange={(event) => setCalculatorPreferences((previous) => ({ ...previous, stationRatePer100Nutrition: event.target.value === '' ? null : Math.max(0, Number(event.target.value)) }))} />
+            </div>
+
+            <div className={styles.finalRow}>
+              <div className={styles.finalLeft}>
                 <div className={styles.finalIcon}><Plus size={20} /></div>
                 <div>
                   <div className={styles.finalLabel}>{t(locale, 'extraCosts')}</div>
@@ -1300,7 +1235,6 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
               <FormattedPlannerInput
                 className={styles.finalInput}
                 value={extraCosts}
-                localeCode={localeCode}
                 onChange={setExtraCosts}
               />
             </div>
@@ -1310,7 +1244,15 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                 <Wallet size={24} color="#fc97b7" />
                 <div className={styles.finalLabel}>{t(locale, 'totalInvestment')}</div>
               </div>
-              <div className={styles.finalValue}>{formatExactValue(Math.round(totalExtraInvestment), localeCode)}</div>
+              <div className={styles.finalValue}>{formatExactValue(Math.round(totalExtraInvestment))}</div>
+            </div>
+
+            <div className={styles.finalRow}>
+              <div className={styles.finalLeft}>
+                <Wallet size={24} color="#fc97b7" />
+                <div className={styles.finalLabel}>{locale === 'es' ? 'Costo neto esperado (tras retorno)' : 'Expected net cost (after returns)'}</div>
+              </div>
+              <div className={styles.finalValue}>{formatExactValue(totalNetExpectedCost)}</div>
             </div>
 
             <div className={styles.finalRow}>
@@ -1319,7 +1261,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                 <div className={styles.finalLabel}>{t(locale, 'totalProfit')}</div>
               </div>
               <div className={clsx(styles.finalValue, totalNetProfit >= 0 ? styles.green : styles.red)}>
-                {formatSignedExactValue(Math.round(totalNetProfit), localeCode)}
+                {formatSignedExactValue(Math.round(totalNetProfit))}
               </div>
             </div>
 
@@ -1328,7 +1270,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
                 <CheckSquare size={24} color="#a06f11" />
                 <div className={styles.finalLabel}>{t(locale, 'totalSaleValue')}</div>
               </div>
-              <div className={clsx(styles.finalValue, styles.gold)}>{formatExactValue(Math.round(totalSaleValue), localeCode)}</div>
+              <div className={clsx(styles.finalValue, styles.gold)}>{formatExactValue(Math.round(totalSaleValue))}</div>
             </div>
           </div>
         </section>

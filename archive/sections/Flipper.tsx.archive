@@ -1,13 +1,14 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { fetchPrices } from '@/lib/api';
-import { calculateFlip } from '@/lib/flipping';
+import { fetchPrices, getPriceFreshness } from '@/lib/api';
+import { calculateFlip, isMarketOrderCrossed } from '@/lib/flipping';
 import PriceAge from './PriceAge';
 import { useApp } from '@/lib/AppContext';
 import { getCategoryName, getSubcategoryName, getTreeItemName } from '@/lib/i18n';
 import { CATEGORIES, getItemImageUrl, SERVERS, TIERS, type AlbionItem, type Server } from '@/lib/items';
 import styles from './Flipper.module.css';
+import { formatNumber } from '@/lib/numberFormat';
 
 const ROYAL_CITIES = ['Bridgewatch', 'Fort Sterling', 'Lymhurst', 'Martlock', 'Thetford', 'Brecilien'];
 const BLACK_MARKET_CITY = 'Black Market';
@@ -47,6 +48,7 @@ type FlipOpportunity = {
   transportCost: number;
   profit: number;
   margin: number;
+  warnings: string[];
 };
 
 function chunks<T>(values: T[], size: number): T[][] {
@@ -55,8 +57,8 @@ function chunks<T>(values: T[], size: number): T[][] {
   return result;
 }
 
-function silver(value: number, locale: 'es' | 'en') {
-  return `${Math.round(value).toLocaleString(locale === 'es' ? 'es-CO' : 'en-US')} S`;
+function silver(value: number) {
+  return `${formatNumber(Math.round(value))} S`;
 }
 
 export default function Flipper() {
@@ -116,10 +118,6 @@ export default function Flipper() {
     if (selectedCatalog.length === 0 || loading) return;
     setLoading(true);
     setError('');
-    setPartialErrorCount(0);
-    setOpportunities([]);
-    setMissingQuoteCount(0);
-    setLastScan(null);
 
     try {
       const itemBatches = chunks(selectedCatalog.map(({ item }) => item.id), ITEM_BATCH_SIZE);
@@ -129,7 +127,9 @@ export default function Flipper() {
       for (let offset = 0; offset < itemBatches.length; offset += BATCH_CONCURRENCY) {
         const results = await Promise.all(itemBatches.slice(offset, offset + BATCH_CONCURRENCY).map(async (ids) => {
           try {
-            return await fetchPrices(ids, server, [...ROYAL_CITIES, BLACK_MARKET_CITY]) as MarketQuote[];
+            return await fetchPrices(ids, server, [...ROYAL_CITIES, BLACK_MARKET_CITY], () => {
+              setError(isEs ? 'Límite de consultas alcanzado, reintentando...' : 'Query limit reached, retrying...');
+            }) as MarketQuote[];
           } catch {
             failedBatches += 1;
             return [];
@@ -147,8 +147,8 @@ export default function Flipper() {
       let missingQuotes = 0;
       const rows = selectedCatalog.flatMap(({ item, name, categoryName }) => {
         const itemQuotes = quotes.filter((quote) => quote.item_id === item.id && Number(quote.quality) === quality);
-        const citySellOrders = itemQuotes.filter((quote) => ROYAL_CITIES.includes(quote.city) && Number.isFinite(quote.sell_price_min) && quote.sell_price_min > 0);
-        const blackMarketBuyOrders = itemQuotes.filter((quote) => quote.city === BLACK_MARKET_CITY && Number.isFinite(quote.buy_price_max) && quote.buy_price_max > 0);
+        const citySellOrders = itemQuotes.filter((quote) => ROYAL_CITIES.includes(quote.city) && Number.isFinite(quote.sell_price_min) && quote.sell_price_min > 0 && getPriceFreshness(quote.sell_price_min_date) !== 'stale' && getPriceFreshness(quote.sell_price_min_date) !== 'missing');
+        const blackMarketBuyOrders = itemQuotes.filter((quote) => quote.city === BLACK_MARKET_CITY && Number.isFinite(quote.buy_price_max) && quote.buy_price_max > 0 && getPriceFreshness(quote.buy_price_max_date) !== 'stale' && getPriceFreshness(quote.buy_price_max_date) !== 'missing');
         const purchase = citySellOrders.reduce<MarketQuote | null>((best, quote) => (
           !best || quote.sell_price_min < best.sell_price_min ? quote : best
         ), null);
@@ -161,6 +161,11 @@ export default function Flipper() {
           return [];
         }
 
+        const warnings: string[] = [];
+        if (isMarketOrderCrossed(purchase.buy_price_max, purchase.sell_price_min)) {
+          warnings.push(isEs ? 'Órdenes Royal cruzadas' : 'Crossed Royal orders');
+        }
+
         const calculation = calculateFlip({
           royalPurchasePrice: purchase.sell_price_min,
           blackMarketBid: sale.buy_price_max,
@@ -170,6 +175,9 @@ export default function Flipper() {
         if (!calculation) {
           missingQuotes += 1;
           return [];
+        }
+        if (calculation.profit + travelCost <= 0 && travelCost > 0) {
+          warnings.push(isEs ? 'El transporte supera el beneficio previo' : 'Transport exceeds pre-transport profit');
         }
         return [{
           item,
@@ -186,10 +194,12 @@ export default function Flipper() {
           transportCost: travelCost,
           profit: calculation.profit,
           margin: calculation.margin,
+          warnings,
         }];
       }).sort((a, b) => b.profit - a.profit);
 
       setMissingQuoteCount(missingQuotes);
+      setError('');
       setOpportunities(rows);
       setLastScan(new Date().toISOString());
       setCompletedScanKey(currentScanKey);
@@ -309,8 +319,8 @@ export default function Flipper() {
       {hasCurrentScan && lastScan && (
         <div className={styles.summary}>
           <div><span>{isEs ? 'OPORTUNIDADES' : 'OPPORTUNITIES'}</span><strong>{visibleRows.length}</strong></div>
-          <div><span>{isEs ? 'INVERSIÓN LISTADA' : 'LISTED INVESTMENT'}</span><strong>{silver(totalInvestment, locale)}</strong></div>
-          <div><span>{isEs ? 'GANANCIA ESTIMADA' : 'ESTIMATED PROFIT'}</span><strong className={totalProfit >= 0 ? styles.positive : styles.negative}>{silver(totalProfit, locale)}</strong></div>
+          <div><span>{isEs ? 'INVERSIÓN LISTADA' : 'LISTED INVESTMENT'}</span><strong>{silver(totalInvestment)}</strong></div>
+          <div><span>{isEs ? 'GANANCIA ESTIMADA' : 'ESTIMATED PROFIT'}</span><strong className={totalProfit >= 0 ? styles.positive : styles.negative}>{silver(totalProfit)}</strong></div>
           <div><span>{isEs ? 'SIN COTIZACIÓN COMPLETA' : 'MISSING QUOTES'}</span><strong>{missingQuoteCount}</strong></div>
           <div className={styles.scanTime}>{isEs ? 'Consulta local' : 'Scanned'} · {new Date(lastScan).toLocaleTimeString(isEs ? 'es-CO' : 'en-US', { hour: '2-digit', minute: '2-digit' })}</div>
         </div>
@@ -338,6 +348,7 @@ export default function Flipper() {
                     <div>
                       <strong>{row.name}</strong>
                       <small>{row.item.id} · {row.categoryName}</small>
+                      {row.warnings.length > 0 && <small className={styles.warning}>{row.warnings.join(' · ')}</small>}
                       <button
                         type="button"
                         className={styles.openInCalculator}
@@ -351,12 +362,12 @@ export default function Flipper() {
                     </div>
                   </div></td>
                   <td><strong>{row.purchaseCity}</strong><small>{isEs ? 'Royal' : 'Royal Market'}</small></td>
-                  <td>{silver(row.purchasePrice, locale)}<small>{isEs ? 'oferta de venta' : 'sell offer'}</small></td>
-                  <td>{silver(row.blackMarketPrice, locale)}<small>{isEs ? 'orden de compra' : 'buy order'}</small></td>
-                  <td>{silver(row.taxSilver, locale)}<small>{row.saleTax}%</small></td>
-                  <td>{silver(row.netSale, locale)}<small>{isEs ? 'después de impuesto' : 'after tax'}</small></td>
-                  <td className={row.profit > 0 ? styles.positive : styles.negative}>{silver(row.profit, locale)}</td>
-                  <td className={row.margin > 0 ? styles.positive : styles.negative}>{row.margin.toFixed(1)}%</td>
+                  <td>{silver(row.purchasePrice)}<small>{isEs ? 'oferta de venta' : 'sell offer'}</small></td>
+                  <td>{silver(row.blackMarketPrice)}<small>{isEs ? 'orden de compra' : 'buy order'}</small></td>
+                  <td>{silver(row.taxSilver)}<small>{formatNumber(row.saleTax, { maximumFractionDigits: 2 })}%</small></td>
+                  <td>{silver(row.netSale)}<small>{isEs ? 'después de impuesto' : 'after tax'}</small></td>
+                  <td className={row.profit > 0 ? styles.positive : styles.negative}>{silver(row.profit)}</td>
+                  <td className={row.margin > 0 ? styles.positive : styles.negative}>{formatNumber(row.margin, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</td>
                   <td className={styles.age}><PriceAge timestamp={row.purchaseUpdatedAt} locale={locale} prefix="Royal" /><PriceAge timestamp={row.blackMarketUpdatedAt} locale={locale} prefix="BM" /></td>
                 </tr>
               ))}</tbody>

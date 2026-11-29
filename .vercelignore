@@ -1,3 +1,12 @@
 .npm-deploy-cache/
 .vercel-cli-roaming/
 .vercel-cli-local/
+
+node_modules
+.git
+.next
+.vercel
+.npm-deploy-cache
+.playwright-browsers
+.playwright-temp
+test-results

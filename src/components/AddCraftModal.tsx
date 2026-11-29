@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, Hash, LineChart, Zap, ChevronDown, MoonStar, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { X, Search, ChevronDown } from 'lucide-react';
 import { useApp } from '@/lib/AppContext';
-import { CATEGORIES, TIERS, ENCHANTS, TreeItem } from '@/lib/items';
+import { CATEGORIES, getItemImageUrl, TreeItem } from '@/lib/items';
 import { getFallbackRecipe } from '@/lib/fallbacks';
 import { resolvePrice } from '@/lib/calcEngine';
 import { getConfiguredReturnRate } from '@/lib/returnRates';
@@ -33,7 +33,7 @@ export default function AddCraftModal({
   initialMaterialPricesSnapshot,
   onAdded,
 }: AddCraftModalProps) {
-  const { addPlannerItem, selectedItem: contextItem, calculatorPreferences, resources, artifactPrices } = useApp();
+  const { addPlannerItem, selectedItem: contextItem, calculatorPreferences, resources, artifactPrices, itemValues } = useApp();
   const locale = calculatorPreferences.locale;
 
   function deriveDefaultTier(): number {
@@ -66,40 +66,20 @@ export default function AddCraftModal({
   const [selectedItem, setSelectedItem] = useState<TreeItem | null>(initialSelectedTreeItem);
   const [tier, setTier] = useState(deriveDefaultTier());
   const [enchant, setEnchant] = useState(deriveDefaultEnchant());
-  const [quantityInput, setQuantityInput] = useState('');
-  const [useFocus, setUseFocus] = useState(calculatorPreferences.useFocus);
-  const [blackMarket, setBlackMarket] = useState(calculatorPreferences.blackMarket);
+  const [quantityInput, setQuantityInput] = useState('1');
   const [showItemDropdown, setShowItemDropdown] = useState(false);
   const [itemSearch, setItemSearch] = useState('');
   const [activeItemIndex, setActiveItemIndex] = useState(0);
-  const [manualCraftingLocation, setManualCraftingLocation] = useState<'city' | 'hideout' | null>(null);
-  const defaultCraftingLocation = calculatorPreferences.returnRateMode === 'hideout' ? 'hideout' : 'city';
-  const craftingLocation = manualCraftingLocation ?? defaultCraftingLocation;
-  const getReturnRateFor = useCallback((location: 'city' | 'hideout', focus: boolean) => getConfiguredReturnRate(
-    location === 'hideout' ? 'hideout' : focus ? 'cityFocus' : 'city',
+  const craftingLocation = calculatorPreferences.returnRateMode === 'hideout' ? 'hideout' : 'city';
+  const useFocus = calculatorPreferences.useFocus;
+  const blackMarket = calculatorPreferences.blackMarket;
+  const returnRate = getConfiguredReturnRate(
+    craftingLocation === 'hideout' ? 'hideout' : useFocus ? 'cityFocus' : 'city',
     calculatorPreferences.hideoutQuality,
     calculatorPreferences.hideoutPower,
-    focus,
+    useFocus,
     calculatorPreferences.dailyBonus
-  ), [calculatorPreferences.hideoutQuality, calculatorPreferences.hideoutPower, calculatorPreferences.dailyBonus]);
-  const [returnRate, setReturnRate] = useState(() => getReturnRateFor(defaultCraftingLocation, calculatorPreferences.useFocus));
-
-  useEffect(() => {
-    // Keep the modal aligned with the calculator while it is open. A manual
-    // City/HO choice remains authoritative until the modal is closed.
-    setUseFocus(calculatorPreferences.useFocus);
-    setReturnRate(getReturnRateFor(manualCraftingLocation ?? defaultCraftingLocation, calculatorPreferences.useFocus));
-  }, [
-    calculatorPreferences.returnRateMode,
-    calculatorPreferences.useFocus,
-    calculatorPreferences.hideoutQuality,
-    calculatorPreferences.hideoutPower,
-    calculatorPreferences.hideoutFocus,
-    calculatorPreferences.dailyBonus,
-    defaultCraftingLocation,
-    getReturnRateFor,
-    manualCraftingLocation,
-  ]);
+  );
   const itemSearchRef = useRef<HTMLInputElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const filteredItems = useMemo(() => {
@@ -110,6 +90,8 @@ export default function AddCraftModal({
 
   const selectPlannerItem = (item: TreeItem) => {
     setSelectedItem(item);
+    setTier(initialTier ?? deriveDefaultTier());
+    setEnchant(initialEnchant ?? deriveDefaultEnchant());
     closeItemSearch();
   };
 
@@ -172,6 +154,10 @@ export default function AddCraftModal({
       useFocus,
       blackMarket,
       taxRate: calculatorPreferences.tax,
+      premium: calculatorPreferences.usePremium,
+      saleExecution: calculatorPreferences.saleExecution,
+      returnMode: calculatorPreferences.returnMode,
+      stationItemValue: itemValues[finalItem.id] ?? null,
       materialsSnapshot,
       materialPricesSnapshot,
       isDone: false,
@@ -191,7 +177,12 @@ export default function AddCraftModal({
           </button>
         </div>
 
-        <div className={styles.fieldGroup}>
+        {selectedItem ? (
+          <div className={styles.selectedItem}>
+            <img src={getItemImageUrl(selectedItem.tiers[tier][enchant].id)} alt="" width={64} height={64} loading="lazy" />
+            <div><strong>{getTreeItemName(selectedItem, locale)}</strong><small>T{tier}.{enchant}</small></div>
+          </div>
+        ) : <div className={styles.fieldGroup}>
           <label className={styles.label}>{t(locale, 'selectItem')}</label>
           <div className={styles.selectWrapper} ref={searchContainerRef}>
             <div className={styles.searchWrap}>
@@ -276,164 +267,22 @@ export default function AddCraftModal({
               </div>
             )}
           </div>
-        </div>
+        </div>}
 
-        <div className={styles.row}>
-          <div className={styles.col}>
-            <label className={styles.label}>{t(locale, 'tier')}</label>
-            <div className={styles.pills}>
-              {TIERS.map(tierValue => (
-                <button
-                  key={tierValue}
-                  className={clsx(styles.pill, tier === tierValue && styles.pillActive)}
-                  onClick={() => setTier(tierValue)}
-                >
-                  {tierValue}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className={styles.col}>
-            <label className={styles.label}>{t(locale, 'enchant')}</label>
-            <div className={styles.pills}>
-              {ENCHANTS.map(enchantValue => (
-                <button
-                  key={enchantValue}
-                  className={clsx(styles.pill, enchant === enchantValue && styles.pillActive)}
-                  onClick={() => setEnchant(enchantValue)}
-                >
-                  {enchantValue}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.row}>
-          <div className={styles.col}>
-            <label className={styles.label}>{t(locale, 'quantity')}</label>
-            <div className={styles.inputWrap}>
-              <Hash size={16} className={styles.inputIcon} />
-              <input
-                type="text"
-                inputMode="numeric"
-                className={styles.input}
-                value={quantityInput}
-                placeholder="1"
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (raw === '' || /^\d+$/.test(raw)) {
-                    setQuantityInput(raw);
-                  }
-                }}
-              />
-            </div>
-          </div>
-          <div className={styles.col}>
-            <label className={styles.label}>{t(locale, 'returnRate')} %</label>
-            <div className={styles.inputWrap}>
-              <LineChart size={16} className={styles.inputIcon} />
-              <input
-                type="number"
-                className={styles.input}
-                value={returnRate}
-                step="0.1"
-                onChange={(e) => setReturnRate(parseFloat(e.target.value) || 0)}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.focusCard}>
-          <div className={styles.focusLeft}>
-            <div className={styles.focusIconWrap}>
-              <Zap size={20} />
-            </div>
-            <div>
-              <div className={styles.focusTitle}>{t(locale, 'useFocus')}</div>
-              <div className={styles.focusSub}>{t(locale, 'useSavedConfiguration')}</div>
-            </div>
-          </div>
-          <div
-            className={clsx(styles.toggle, useFocus && styles.toggleOn)}
-            role="switch"
-            aria-checked={useFocus}
-            tabIndex={0}
-            onClick={() => {
-              const next = !useFocus;
-              setUseFocus(next);
-              setReturnRate(getReturnRateFor(craftingLocation, next));
+        <label className={styles.quantityField}>
+          <span className={styles.label}>{t(locale, 'quantity')}</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className={styles.quantityInput}
+            aria-label={t(locale, 'quantity')}
+            value={quantityInput}
+            onChange={(event) => {
+              const raw = event.target.value;
+              if (raw === '' || /^\d+$/.test(raw)) setQuantityInput(raw);
             }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                const next = !useFocus;
-                setUseFocus(next);
-                setReturnRate(getReturnRateFor(craftingLocation, next));
-              }
-            }}
-          >
-            <div className={styles.toggleCircle} />
-          </div>
-        </div>
-
-        <div className={styles.focusCard}>
-          <div className={styles.focusLeft}>
-            <div className={styles.focusIconWrap}>
-              <MoonStar size={18} />
-            </div>
-            <div>
-              <div className={styles.focusTitle}>{t(locale, 'blackMarket')}</div>
-              <div className={styles.focusSub}>{t(locale, 'markForBlackMarket')}</div>
-            </div>
-          </div>
-          <div
-            className={clsx(styles.toggle, blackMarket && styles.toggleOn)}
-            role="switch"
-            aria-checked={blackMarket}
-            tabIndex={0}
-            onClick={() => {
-              const next = !blackMarket;
-              setBlackMarket(next);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                const next = !blackMarket;
-                setBlackMarket(next);
-              }
-            }}
-          >
-            <div className={styles.toggleCircle} />
-          </div>
-        </div>
-
-        <div className={styles.cityButtons}>
-          <button
-            className={clsx(styles.cityBtn, craftingLocation === 'city' && styles.cityBtnActive)}
-            onClick={() => {
-              setManualCraftingLocation('city');
-              setReturnRate(getReturnRateFor('city', useFocus));
-            }}
-          >
-            {useFocus ? (locale === 'es' ? 'Ciudad con foco' : 'City with focus') : (locale === 'es' ? 'Ciudad' : 'City')}
-          </button>
-          <button
-            className={clsx(styles.cityBtn, craftingLocation === 'hideout' && styles.cityBtnActive)}
-            onClick={() => {
-              setManualCraftingLocation('hideout');
-              setReturnRate(getReturnRateFor('hideout', useFocus));
-            }}
-            title={locale === 'es' ? 'Configura el retorno según el bono de tu HO' : 'Set return rate based on your hideout bonus'}
-          >
-            {useFocus ? (locale === 'es' ? 'HO con foco' : 'HO with focus') : 'HO'}
-          </button>
-        </div>
-        {craftingLocation === 'hideout' && (
-          <small className={styles.hideoutHint}>
-            {locale === 'es' ? 'El retorno de HO depende de su nivel y poder: configura el % de retorno arriba.' : 'Hideout return depends on its level and power: set the return rate above.'}
-          </small>
-        )}
+          />
+        </label>
 
         <button
           className={`${styles.submitBtn} btn-sakura`}

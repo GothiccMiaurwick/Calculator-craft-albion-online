@@ -1,0 +1,17 @@
+[
+  {
+    "host": "west.albion-online-data.com",
+    "http": "200",
+    "tls": "ok"
+  },
+  {
+    "host": "east.albion-online-data.com",
+    "http": "200",
+    "tls": "ok"
+  },
+  {
+    "host": "europe.albion-online-data.com",
+    "http": "200",
+    "tls": "ok"
+  }
+]

@@ -1,7 +1,9 @@
 import { Server, normalizeId } from './items';
 import { getFallbackRecipe, type FallbackMaterial } from './fallbacks';
+import { GAME_CONSTANTS } from './gameConstants';
+import { fetchMarketJson } from './marketRequest';
 
-interface MarketPrice {
+export interface MarketPrice {
   item_id: string;
   city: string;
   quality: number;
@@ -9,6 +11,45 @@ interface MarketPrice {
   sell_price_min_date: string;
   buy_price_max: number;
   buy_price_max_date: string;
+  source?: string;
+  region?: Server;
+}
+
+const MAX_MARKET_IDS_PER_REQUEST = 80;
+const MAX_MARKET_REQUEST_URL_LENGTH = 6_000;
+
+function splitIdsForUrl(ids: string[], createUrl: (batch: string[]) => string) {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  for (const id of ids) {
+    const candidate = [...current, id];
+    if (current.length > 0 && (candidate.length > MAX_MARKET_IDS_PER_REQUEST || createUrl(candidate).length > MAX_MARKET_REQUEST_URL_LENGTH)) {
+      batches.push(current);
+      current = [id];
+    } else {
+      current = candidate;
+    }
+    if (createUrl(current).length > MAX_MARKET_REQUEST_URL_LENGTH) {
+      throw new Error('A single item ID exceeds the supported market request URL length.');
+    }
+  }
+  if (current.length) batches.push(current);
+  return batches;
+}
+
+function makePricesUrl(ids: string[], server: Server, cities: string[]) {
+  const query = new URLSearchParams({
+    ids: ids.join(','),
+    server,
+    locations: cities.join(','),
+    qualities: '1,2,3,4,5',
+  });
+  return `/api/proxy/prices?${query.toString()}`;
+}
+
+export function usableMarketPrice(value: unknown, timestamp?: string): number {
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 && parseMarketTimestamp(timestamp) !== null ? price : 0;
 }
 
 const REFINING_BONUS_CITY_BY_ITEM_PREFIX: Array<[RegExp, string]> = [
@@ -27,7 +68,8 @@ export function getRefiningBonusCity(itemId: string): string | undefined {
 export async function fetchPrices(
   itemIds: string[],
   server: Server,
-  cities: string[]
+  cities: string[],
+  onRateLimitRetry?: (waitMilliseconds: number) => void,
 ): Promise<MarketPrice[]> {
   if (itemIds.length === 0) return [];
 
@@ -44,15 +86,18 @@ export async function fetchPrices(
     requestedByMarketId.set(marketId, id);
     return marketId;
   });
-  const idsStr = marketIds.join(',');
-  const citiesStr = cities.join(',');
-  const url = `/api/proxy/prices?ids=${encodeURIComponent(idsStr)}&server=${server}&locations=${encodeURIComponent(citiesStr)}&qualities=1,2,3,4,5`;
-
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Market API error: ${res.status}`);
-  const rows: MarketPrice[] = await res.json();
+  const batches = splitIdsForUrl(marketIds, (batch) => makePricesUrl(batch, server, cities));
+  const rows: MarketPrice[] = [];
+  for (const batch of batches) {
+    const batchRows = await fetchMarketJson<MarketPrice[]>(makePricesUrl(batch, server, cities), { onRateLimitRetry });
+    rows.push(...batchRows);
+  }
   return rows.map((row) => ({
     ...row,
+    sell_price_min: usableMarketPrice(row.sell_price_min, row.sell_price_min_date),
+    buy_price_max: usableMarketPrice(row.buy_price_max, row.buy_price_max_date),
+    source: GAME_CONSTANTS.marketData.sourceName,
+    region: server,
     item_id: requestedByMarketId.get(row.item_id) ?? row.item_id,
   }));
 }
@@ -68,6 +113,34 @@ export interface HistoryEntry {
   location: string;
   quality: number;
   data: HistoryPoint[];
+}
+
+export interface AverageSoldPerDay {
+  average: number | null;
+  days: number;
+}
+
+/** Averages volume over distinct UTC dates that have a valid history point for one location. */
+export function calculateAverageSoldPerDay(
+  history: HistoryEntry[],
+  location: string,
+  quality = 1,
+): AverageSoldPerDay {
+  const volumeByDay = new Map<string, number>();
+  for (const entry of history) {
+    if (entry.location !== location || entry.quality !== quality) continue;
+    for (const point of entry.data ?? []) {
+      const timestamp = parseMarketTimestamp(point.timestamp);
+      if (timestamp === null || !Number.isFinite(point.item_count) || point.item_count < 0) continue;
+      const day = new Date(timestamp).toISOString().slice(0, 10);
+      volumeByDay.set(day, (volumeByDay.get(day) ?? 0) + point.item_count);
+    }
+  }
+
+  const days = volumeByDay.size;
+  if (days === 0) return { average: null, days: 0 };
+  const total = [...volumeByDay.values()].reduce((sum, count) => sum + count, 0);
+  return { average: total / days, days };
 }
 
 export function formatPriceAge(timestamp: string | undefined, locale: 'es' | 'en') {
@@ -100,8 +173,8 @@ export function getPriceFreshness(timestamp?: string, now = Date.now()): PriceFr
   const updatedAt = parseMarketTimestamp(timestamp);
   if (updatedAt === null || updatedAt > now + 5 * 60_000) return 'missing';
   const age = Math.max(0, now - updatedAt);
-  if (age <= 30 * 60_000) return 'fresh';
-  if (age <= 6 * 60 * 60_000) return 'aging';
+  if (age <= 15 * 60_000) return 'fresh';
+  if (age <= GAME_CONSTANTS.marketData.staleAfterMinutes * 60_000) return 'aging';
   return 'stale';
 }
 
@@ -109,24 +182,34 @@ export async function fetchHistoryPrices(
   itemIds: string[],
   server: Server,
   cities: string[],
-  timeScale: number = 24
+  timeScale: number = 24,
+  daysBack: number = 30,
+  onRateLimitRetry?: (waitMilliseconds: number) => void,
 ): Promise<HistoryEntry[]> {
   if (itemIds.length === 0) return [];
 
-  const idsStr = itemIds.join(',');
-  const citiesStr = cities.join(',');
-  const url = `/api/proxy/history?ids=${encodeURIComponent(idsStr)}&server=${server}&locations=${encodeURIComponent(citiesStr)}&time-scale=${timeScale}`;
-
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`History API error: ${res.status}`);
-  return res.json();
-}
-
-export function formatSilver(value: number): string {
-  if (!value || value === 0) return '—';
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
-  return value.toString();
+  const endDate = new Date();
+  const startDate = new Date(endDate.getTime() - Math.max(1, daysBack) * 24 * 60 * 60 * 1000);
+  const toDateParam = (date: Date) => date.toISOString().slice(0, 10);
+  const date = toDateParam(startDate);
+  const endDateParam = toDateParam(endDate);
+  const makeHistoryUrl = (ids: string[]) => {
+    const query = new URLSearchParams({
+      ids: ids.join(','),
+      server,
+      locations: cities.join(','),
+      'time-scale': String(timeScale),
+      date,
+      end_date: endDateParam,
+    });
+    return `/api/proxy/history?${query.toString()}`;
+  };
+  const batches = splitIdsForUrl(itemIds, makeHistoryUrl);
+  const result: HistoryEntry[] = [];
+  for (const batch of batches) {
+    result.push(...await fetchMarketJson<HistoryEntry[]>(makeHistoryUrl(batch), { onRateLimitRetry }));
+  }
+  return result;
 }
 
 /**

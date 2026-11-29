@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Search, Settings2, AlertTriangle, RefreshCw, Trophy, Sparkles } from 'lucide-react';
 import { useApp } from '@/lib/AppContext';
 import { calculateAverageSoldPerDay, fetchHistoryPrices, fetchPrices, formatPriceAge, getPriceFreshness, parseMarketTimestamp, type MarketPrice } from '@/lib/api';
@@ -144,6 +144,71 @@ function friendlyMissingMaterial(id: string, locale: 'es' | 'en') {
   const normalized = normalizeId(id).replace(/^T\d+_/, '').replace(/@\d+$/, '').replace(/_LEVEL\d+$/, '');
   return locale === 'es' ? normalized.replaceAll('_', ' ').toLowerCase() : normalized.replaceAll('_', ' ').toLowerCase();
 }
+
+type FinderTableRowProps = {
+  row: FinderRow;
+  locale: 'es' | 'en';
+  expanded: boolean;
+  loadActive: boolean;
+  selectedReturnRate: number;
+  onToggle: (itemId: string) => void;
+  onOpenCalculator: (row: FinderRow) => void;
+};
+
+const FinderTableRow = memo(function FinderTableRow({
+  row,
+  locale,
+  expanded,
+  loadActive,
+  selectedReturnRate,
+  onToggle,
+  onOpenCalculator,
+}: FinderTableRowProps) {
+  const itemId = row.candidate.item.id;
+  const stale = row.quoteFreshness === 'stale';
+  const isUseful = row.complete && row.salePrice !== null && row.salePrice > 0;
+  const missingTitle = `${locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}${row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}`;
+
+  return <div className={styles.rowWrap}>
+    <button className={styles.tableRow} onClick={() => onToggle(itemId)} aria-expanded={expanded}>
+      <span className={styles.itemCell}>
+        <img src={getItemImageUrl(itemId)} alt="" loading="lazy" width={64} height={64} />
+        <span>
+          <strong>{row.candidate.treeName}</strong>
+          <small><b>T{row.candidate.tier}.{row.candidate.enchant}</b>{row.saleCity || '—'}</small>
+          <span className={styles.rowBadges}>
+            {!row.complete && <span className={styles.rowWarning} title={missingTitle} aria-label={locale === 'es' ? 'Faltan precios' : 'Missing prices'}><AlertTriangle size={12} />{locale === 'es' ? 'Faltan precios' : 'Missing prices'}</span>}
+            {row.partialQuality && <span className={styles.rowPartial} title={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'} aria-label={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}><Sparkles size={12} />{locale === 'es' ? 'Estimado parcial' : 'Partial estimate'}</span>}
+          </span>
+        </span>
+      </span>
+      <span className={`${styles.profitCell} ${row.profit > 0 && row.complete ? styles.positive : row.complete && row.profit < 0 ? styles.negative : ''}`}>
+        <strong>{isUseful ? `${row.profit > 0 ? '+' : ''}${formatNumber(row.profit)}` : '—'}</strong>
+        <small>{isUseful ? `${formatNumber(row.margin, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : ''}</small>
+      </span>
+      <span className={styles.materialCell}><strong>{row.complete ? formatNumber(row.materialCost) : '—'}</strong><small>{row.materialUpdatedAt ? formatPriceAge(row.materialUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
+      <span className={styles.saleCell}><strong>{row.salePrice ? formatNumber(row.salePrice) : '—'}</strong><small className={stale ? styles.staleText : ''}>{row.saleUpdatedAt ? formatPriceAge(row.saleUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
+      <span className={styles.soldCell} title={row.soldPerDay !== null
+        ? `${row.soldDays} ${locale === 'es' ? 'días de historial' : 'history days'} · ${row.saleCity || '—'}`
+        : isUseful && row.profit > 0 && loadActive
+          ? (locale === 'es' ? `Cargando historial de ${row.saleCity || 'la ciudad de venta'}` : `Loading history for ${row.saleCity || 'sale city'}`)
+          : (locale === 'es' ? `Sin historial para ${row.saleCity || 'la ciudad de venta'}; se mantiene visible con el filtro mínimo` : `No history for ${row.saleCity || 'sale city'}; kept visible with the minimum filter`)}
+      >{row.soldPerDay === null
+        ? isUseful && row.profit > 0 && loadActive
+          ? (locale === 'es' ? 'Cargando…' : 'Loading…')
+          : '—'
+        : formatNumber(row.soldPerDay, { maximumFractionDigits: 1 })}<small>{row.soldDays > 0 ? `${row.soldDays} ${locale === 'es' ? 'días' : 'days'}` : ''}</small></span>
+      <span className={styles.marketCell}>{row.market ? <b className={row.market === 'blackMarket' ? styles.bmBadge : styles.royalBadge}>{row.market === 'blackMarket' ? 'BM' : 'RY'}</b> : '—'}</span>
+      <span className={styles.focusCell}>{formatNumber(row.focusCost, { maximumFractionDigits: 0 })}</span>
+    </button>
+    {expanded && <div className={styles.rowDetail}>
+      {!row.complete && <span className={styles.missingNotice}>{missingTitle}</span>}
+      {row.partialQuality && <span className={styles.partialNotice}>{locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}</span>}
+      {isUseful && <span>{locale === 'es' ? 'Retorno' : 'Return'}: {formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {locale === 'es' ? 'Venta' : 'Sale'}: {row.market === 'royal' ? 'Royal' : 'Black Market'} · {formatPriceAge(row.saleUpdatedAt, locale)}</span>}
+      <button onClick={() => onOpenCalculator(row)}>{locale === 'es' ? 'Abrir calculadora de este objeto' : 'Open this item in calculator'}</button>
+    </div>}
+  </div>;
+});
 
 function formatElapsed(timestamp: number | null, locale: 'es' | 'en') {
   if (!timestamp) return locale === 'es' ? 'Sin consulta' : 'Not checked';
@@ -691,11 +756,15 @@ export default function ProfitFinder() {
   const errorText = locale === 'es' ? 'Algunos lotes fallaron; conservamos los precios que sí llegaron.' : 'Some batches failed; prices already received are kept.';
   const retryText = locale === 'es' ? 'Límite de consultas alcanzado, reintentando...' : 'Query limit reached, retrying...';
 
-  const handleOpenCalculator = (row: FinderRow) => {
+  const handleOpenCalculator = useCallback((row: FinderRow) => {
     setSelectedTreeItem(row.candidate.treeItem);
     setSelectedItem(row.candidate.item);
     setCurrentView('calculator');
-  };
+  }, [setSelectedTreeItem, setCurrentView, setSelectedItem]);
+
+  const toggleExpandedRow = useCallback((itemId: string) => {
+    setExpandedRowId((current) => current === itemId ? null : itemId);
+  }, []);
 
   const refreshAll = useCallback(() => setRefreshToken((token) => token + 1), []);
   const changeSort = (column: SortBy) => {
@@ -807,7 +876,7 @@ export default function ProfitFinder() {
           <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables' : 'profitable'}</span>
           <p>{formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {returnLocation === 'hideout' ? (locale === 'es' ? 'Escondite' : 'Hideout') : returnLocation === 'bonus' ? (locale === 'es' ? 'Ciudad con bonus' : 'City bonus') : materialCity} · {premium ? 'Premium' : (locale === 'es' ? 'Sin Premium' : 'No Premium')} · {useFocus ? (locale === 'es' ? 'Enfoque' : 'Focus') : (locale === 'es' ? 'Sin enfoque' : 'No focus')}</p>
           {loadState.total > 0 && <div className={styles.progressInline} aria-live="polite">
-          <div className={styles.progressLine}><span style={{ width: `${progressPct}%` }} /></div>
+          <div className={styles.progressLine}><span style={{ transform: `scaleX(${progressPct / 100})` }} /></div>
           <div><span>{loadState.active
             ? loadState.phase === 'prices'
               ? (locale === 'es' ? `Cargando ${formatNumber(loadState.done)} de ${formatNumber(loadState.total)} lotes…` : `Loading ${formatNumber(loadState.done)} of ${formatNumber(loadState.total)} batches…`)
@@ -850,38 +919,16 @@ export default function ProfitFinder() {
         }}>
           {visibleRows.length === 0 ? <div className={styles.noRows}>{locale === 'es' ? 'No hay objetos para estos filtros.' : 'No items match these filters.'}</div> : <>
             <div style={{ height: startIndex * rowHeight + (expandedRowIndex >= 0 && expandedRowIndex < startIndex ? expandedDetailHeight : 0) }} />
-            {renderedRows.map((row) => {
-              const itemId = row.candidate.item.id;
-              const isExpanded = expandedRowId === itemId;
-              const name = row.candidate.treeName;
-              const stale = row.quoteFreshness === 'stale';
-              return <div key={itemId} className={styles.rowWrap}>
-                <button className={styles.tableRow} onClick={() => setExpandedRowId(isExpanded ? null : itemId)} aria-expanded={isExpanded}>
-                  <span className={styles.itemCell}><img src={getItemImageUrl(itemId)} alt="" loading="lazy" /><span><strong>{name}</strong><small><b>T{row.candidate.tier}.{row.candidate.enchant}</b>{row.saleCity || '—'}</small><span className={styles.rowBadges}>{!row.complete && <span className={styles.rowWarning} title={`${locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}${row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}`} aria-label={locale === 'es' ? 'Faltan precios' : 'Missing prices'}><AlertTriangle size={12} />{locale === 'es' ? 'Faltan precios' : 'Missing prices'}</span>}{row.partialQuality && <span className={styles.rowPartial} title={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'} aria-label={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}><Sparkles size={12} />{locale === 'es' ? 'Estimado parcial' : 'Partial estimate'}</span>}</span></span></span>
-                  <span className={`${styles.profitCell} ${row.profit > 0 && row.complete ? styles.positive : row.complete && row.profit < 0 ? styles.negative : ''}`}><strong>{row.complete && row.salePrice ? `${row.profit > 0 ? '+' : ''}${formatNumber(row.profit)}` : '—'}</strong><small>{row.complete && row.salePrice ? `${formatNumber(row.margin, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : ''}</small></span>
-                  <span className={styles.materialCell}><strong>{row.complete ? formatNumber(row.materialCost) : '—'}</strong><small>{row.materialUpdatedAt ? formatPriceAge(row.materialUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
-                  <span className={styles.saleCell}><strong>{row.salePrice ? formatNumber(row.salePrice) : '—'}</strong><small className={stale ? styles.staleText : ''}>{row.saleUpdatedAt ? formatPriceAge(row.saleUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
-                  <span className={styles.soldCell} title={row.soldPerDay !== null
-                    ? `${row.soldDays} ${locale === 'es' ? 'días de historial' : 'history days'} · ${row.saleCity || '—'}`
-                    : row.complete && row.salePrice !== null && row.salePrice > 0 && row.profit > 0 && loadState.active
-                      ? (locale === 'es' ? `Cargando historial de ${row.saleCity || 'la ciudad de venta'}` : `Loading history for ${row.saleCity || 'sale city'}`)
-                      : (locale === 'es' ? `Sin historial para ${row.saleCity || 'la ciudad de venta'}; se mantiene visible con el filtro mínimo` : `No history for ${row.saleCity || 'sale city'}; kept visible with the minimum filter`)}
-                  >{row.soldPerDay === null
-                    ? row.complete && row.salePrice !== null && row.salePrice > 0 && row.profit > 0 && loadState.active
-                      ? (locale === 'es' ? 'Cargando…' : 'Loading…')
-                      : '—'
-                    : formatNumber(row.soldPerDay, { maximumFractionDigits: 1 })}<small>{row.soldDays > 0 ? `${row.soldDays} ${locale === 'es' ? 'días' : 'days'}` : ''}</small></span>
-                  <span className={styles.marketCell}>{row.market ? <b className={row.market === 'blackMarket' ? styles.bmBadge : styles.royalBadge}>{row.market === 'blackMarket' ? 'BM' : 'RY'}</b> : '—'}</span>
-                  <span className={styles.focusCell}>{formatNumber(row.focusCost, { maximumFractionDigits: 0 })}</span>
-                </button>
-                {isExpanded && <div className={styles.rowDetail}>
-                  {!row.complete && <span className={styles.missingNotice}>{locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}{row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}</span>}
-                  {row.partialQuality && <span className={styles.partialNotice}>{locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}</span>}
-                  {row.complete && row.salePrice && <span>{locale === 'es' ? 'Retorno' : 'Return'}: {formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {locale === 'es' ? 'Venta' : 'Sale'}: {row.market === 'royal' ? 'Royal' : 'Black Market'} · {formatPriceAge(row.saleUpdatedAt, locale)}</span>}
-                  <button onClick={() => handleOpenCalculator(row)}>{locale === 'es' ? 'Abrir calculadora de este objeto' : 'Open this item in calculator'}</button>
-                </div>}
-              </div>;
-            })}
+            {renderedRows.map((row) => <FinderTableRow
+              key={row.candidate.item.id}
+              row={row}
+              locale={locale}
+              expanded={expandedRowId === row.candidate.item.id}
+              loadActive={loadState.active}
+              selectedReturnRate={selectedReturnRate}
+              onToggle={toggleExpandedRow}
+              onOpenCalculator={handleOpenCalculator}
+            />)}
             <div style={{ height: Math.max(0, (visibleRows.length - startIndex - renderedRows.length) * rowHeight + (expandedRowIndex >= startIndex + renderedRows.length ? expandedDetailHeight : 0)) }} />
           </>}
         </div>

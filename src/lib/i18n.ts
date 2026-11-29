@@ -7,8 +7,6 @@ type TranslationKey =
   | 'calculator'
   | 'planner'
   | 'taller'
-  | 'enchanter'
-  | 'cooking'
   | 'database'
   | 'settings'
   | 'collapseSidebar'
@@ -29,7 +27,6 @@ type TranslationKey =
   | 'chooseItemToCraft'
   | 'pleaseSelectItemToCraft'
   | 'synced'
-  | 'refiner'
   | 'tier'
   | 'enchant'
   | 'crafting'
@@ -45,8 +42,6 @@ type TranslationKey =
   | 'rank'
   | 'margin'
   | 'noResultsOverMargin'
-  | 'focusEfficiency'
-  | 'silverPerFocus'
   | 'recalculate'
   | 'loading'
   | 'noProfitableCombinations'
@@ -110,8 +105,6 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     calculator: 'CALCULADORA',
     planner: 'PLANIFICADOR',
     taller: 'TALLER',
-    enchanter: 'ENCANTADOR',
-    cooking: 'COCINA',
     database: 'BASE DE DATOS',
     settings: 'CONFIGURACION',
     collapseSidebar: 'RECOGER BARRA',
@@ -125,14 +118,13 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     compactSidebar: 'COMPACTA',
     expandedSidebar: 'EXPANDIDA',
     theme: 'TEMA',
-    mochi: 'Mochi',
+    mochi: 'Hearthforge',
     midnight: 'Oscuro',
     matcha: 'Matcha',
     sakura: 'Cerezo',
     chooseItemToCraft: 'ELIGE UN ITEM PARA CRAFTEAR',
     pleaseSelectItemToCraft: 'SELECCIONA UN ITEM PARA CRAFTEAR',
     synced: 'SYNCED',
-    refiner: 'REFINADOR',
     tier: 'TIER',
     enchant: 'ENCHANT',
     crafting: 'CRAFTING',
@@ -148,8 +140,6 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     rank: 'RANK #{value}',
     margin: 'MARGEN',
     noResultsOverMargin: 'NO HAY RESULTADOS SOBRE {value}% DE MARGEN',
-    focusEfficiency: 'EFICIENCIA POR FOCO',
-    silverPerFocus: 'SILVER / FOCO',
     recalculate: 'RECALCULAR',
     loading: 'CARGANDO...',
     noProfitableCombinations: 'NO SE ENCONTRARON COMBINACIONES RENTABLES',
@@ -212,8 +202,6 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     calculator: 'CALCULATOR',
     planner: 'PLANNER',
     taller: 'WORKSHOP',
-    enchanter: 'ENCHANTER',
-    cooking: 'COOKING',
     database: 'DATABASE',
     settings: 'SETTINGS',
     collapseSidebar: 'COLLAPSE SIDEBAR',
@@ -227,14 +215,13 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     compactSidebar: 'COMPACT',
     expandedSidebar: 'EXPANDED',
     theme: 'THEME',
-    mochi: 'Mochi',
+    mochi: 'Hearthforge',
     midnight: 'Midnight',
     matcha: 'Matcha',
     sakura: 'Sakura',
     chooseItemToCraft: 'CHOOSE AN ITEM TO CRAFT',
     pleaseSelectItemToCraft: 'PLEASE SELECT AN ITEM TO CRAFT',
     synced: 'SYNCED',
-    refiner: 'REFINER',
     tier: 'TIER',
     enchant: 'ENCHANT',
     crafting: 'CRAFTING',
@@ -250,8 +237,6 @@ const UI_TEXT: Record<Locale, Record<TranslationKey, string>> = {
     rank: 'RANK #{value}',
     margin: 'MARGIN',
     noResultsOverMargin: 'NO RESULTS OVER {value}% MARGIN',
-    focusEfficiency: 'FOCUS EFFICIENCY',
-    silverPerFocus: 'SILVER / FOCUS',
     recalculate: 'RECALCULATE',
     loading: 'LOADING...',
     noProfitableCombinations: 'NO PROFITABLE COMBINATIONS FOUND',

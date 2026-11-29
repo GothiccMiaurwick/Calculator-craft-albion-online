@@ -140,23 +140,50 @@ function getExpectedQualityDistribution(item: AlbionItem, specs: Record<string, 
   return baseDistribution.map((probability, index) => probability * (1 - fractionalRoll) + nextDistribution[index] * fractionalRoll);
 }
 
+export interface ExpectedSalePriceEstimate {
+  price: number;
+  isPartial: boolean;
+  availableQualities: Array<1 | 2 | 3 | 4 | 5>;
+  missingQualities: Array<1 | 2 | 3 | 4 | 5>;
+}
+
+export function getExpectedSalePriceEstimate(
+  item: AlbionItem,
+  specs: Record<string, number>,
+  qualityPrices?: QualityPriceMap,
+): ExpectedSalePriceEstimate {
+  const distribution = getExpectedQualityDistribution(item, specs);
+  const available: Array<{ quality: 1 | 2 | 3 | 4 | 5; price: number; weight: number }> = [];
+  const availableQualities: Array<1 | 2 | 3 | 4 | 5> = [];
+  const missingQualities: Array<1 | 2 | 3 | 4 | 5> = [];
+
+  for (let quality = 1 as const; quality <= 5; quality += 1) {
+    const price = qualityPrices?.[quality];
+    if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
+      available.push({ quality, price, weight: distribution[quality - 1] });
+      availableQualities.push(quality);
+    } else {
+      missingQualities.push(quality);
+    }
+  }
+
+  const totalAvailableWeight = available.reduce((sum, quote) => sum + quote.weight, 0);
+  const price = totalAvailableWeight > 0
+    ? available.reduce((sum, quote) => sum + quote.price * quote.weight, 0) / totalAvailableWeight
+    : 0;
+
+  return {
+    price,
+    isPartial: availableQualities.length > 0 && missingQualities.length > 0,
+    availableQualities,
+    missingQualities,
+  };
+}
+
 export function getExpectedSalePriceFromQualities(
   item: AlbionItem,
   specs: Record<string, number>,
   qualityPrices?: QualityPriceMap,
-  fallbackPrice = 0,
 ) {
-  const distribution = getExpectedQualityDistribution(item, specs);
-  const normalizedPrices: number[] = [];
-  let lastKnownPrice = fallbackPrice;
-
-  for (let quality = 1 as const; quality <= 5; quality += 1) {
-    const price = qualityPrices?.[quality];
-    if (typeof price === 'number' && price > 0) {
-      lastKnownPrice = price;
-    }
-    normalizedPrices.push(lastKnownPrice);
-  }
-
-  return distribution.reduce((sum, probability, index) => sum + probability * normalizedPrices[index], 0);
+  return getExpectedSalePriceEstimate(item, specs, qualityPrices).price;
 }

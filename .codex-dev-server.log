@@ -1,0 +1,19 @@
+
+> calculadora@0.1.0 dev
+> next dev --hostname 127.0.0.1 --port 3000
+
+▲ Next.js 16.2.3 (Turbopack)
+- Local:         http://127.0.0.1:3000
+- Network:       http://127.0.0.1:3000
+- Environments: .env.local
+✓ Ready in 3.3s
+
+ GET / 200 in 1298ms (next.js: 504ms, application-code: 794ms)
+ GET / 200 in 105ms (next.js: 15ms, application-code: 90ms)
+ GET / 200 in 114ms (next.js: 19ms, application-code: 95ms)
+ GET /api/proxy/prices?ids=T4_MAIN_SWORD%2CT4_METALBAR%2CT4_LEATHER%2CT4_2H_CLAYMORE%2CT4_2H_DUALSWORD%2CT4_MAIN_SCIMITAR_MORGANA%2CT4_2H_CLEAVER_HELL%2CT4_2H_DUALSCIMITAR_UNDEAD%2CT4_2H_CLAYMORE_AVALON%2CT4_MAIN_SWORD_CRYSTAL%2CT4_ARTEFACT_MAIN_SCIMITAR_MORGANA%2CT4_ARTEFACT_2H_CLEAVER_HELL%2CT4_ARTEFACT_2H_DUALSCIMITAR_UNDEAD%2CT4_ARTEFACT_2H_CLAYMORE_AVALON%2CT4_ARTEFACT_MAIN_SWORD_CRYSTAL&server=west&locations=Caerleon%2CLymhurst%2CBridgewatch%2CMartlock%2CThetford%2CFort%20Sterling%2CBrecilien%2CBlack%20Market&qualities=1,2,3,4,5 502 in 405ms (next.js: 107ms, application-code: 298ms)
+ GET /api/proxy/prices?ids=T4_MAIN_SWORD%2CT4_METALBAR%2CT4_LEATHER%2CT4_2H_CLAYMORE%2CT4_2H_DUALSWORD%2CT4_MAIN_SCIMITAR_MORGANA%2CT4_2H_CLEAVER_HELL%2CT4_2H_DUALSCIMITAR_UNDEAD%2CT4_2H_CLAYMORE_AVALON%2CT4_MAIN_SWORD_CRYSTAL%2CT4_ARTEFACT_MAIN_SCIMITAR_MORGANA%2CT4_ARTEFACT_2H_CLEAVER_HELL%2CT4_ARTEFACT_2H_DUALSCIMITAR_UNDEAD%2CT4_ARTEFACT_2H_CLAYMORE_AVALON%2CT4_ARTEFACT_MAIN_SWORD_CRYSTAL&server=west&locations=Caerleon%2CLymhurst%2CBridgewatch%2CMartlock%2CThetford%2CFort%20Sterling%2CBrecilien%2CBlack%20Market&qualities=1,2,3,4,5 502 in 410ms (next.js: 159ms, application-code: 251ms)
+ GET /api/proxy/recipe?itemId=T4_MAIN_SWORD 502 in 511ms (next.js: 224ms, application-code: 287ms)
+ GET /api/proxy/recipe?itemId=T4_MAIN_SWORD 502 in 33ms (next.js: 10ms, application-code: 24ms)
+ GET /api/prices?items=T4_MAIN_AXE&locations=Bridgewatch 404 in 159ms (next.js: 76ms, application-code: 84ms)
+[?25h

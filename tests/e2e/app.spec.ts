@@ -2,6 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 
 type BrowserEvents = { console: string[]; page: string[]; requests: string[]; responses: string[] };
 
+async function chooseStyledOption(page: Page, label: string, option: string) {
+  await page.getByRole('combobox', { name: label }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
+
 async function installMarketFixtures(page: Page) {
   const events: BrowserEvents = { console: [], page: [], requests: [], responses: [] };
   (page as Page & { qaEvents?: BrowserEvents }).qaEvents = events;
@@ -74,6 +79,128 @@ test.afterEach(async ({ page }, testInfo) => {
   }
 });
 
+test('la pantalla inicial es el buscador global y permite abrir un objeto en la calculadora', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Buscador de beneficios de crafteo/i })).toBeVisible();
+  await page.getByPlaceholder('Buscar objeto…').fill('gran martillo');
+  const firstResult = page.locator('button[class*="tableRow"]').first();
+  await expect(firstResult).toBeVisible();
+  await firstResult.click();
+  await page.getByRole('button', { name: /Abrir calculadora de este objeto/i }).click();
+  await expect(page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first()).toBeVisible();
+});
+
+test('los selectores propios aceptan teclado sin controles nativos', async ({ page }) => {
+  await page.goto('/');
+  const server = page.getByRole('combobox', { name: 'Servidor' });
+  await server.focus();
+  await server.press('ArrowDown');
+  await expect(server).toHaveAttribute('aria-expanded', 'true');
+  await server.press('ArrowDown');
+  await server.press('Enter');
+  await expect(server).toContainText('Europe');
+  await server.press('ArrowDown');
+  await server.press('Escape');
+  await expect(server).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('select')).toHaveCount(0);
+});
+
+test('Mejores para craftear ordena las seis columnas en ambos sentidos', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('/');
+  // Keep the sort interaction representative while limiting the client-side
+  // work to one item family instead of sorting all 5,725 variants repeatedly.
+  await page.getByPlaceholder('Buscar objeto…').fill('gran martillo');
+  const header = page.locator('[class*="tableHeader"]');
+  const columns = [
+    /BENEFICIO/i,
+    /MATERIALES/i,
+    /SE VENDE POR/i,
+    /SOLD \/ DAY/i,
+    /MERCADO/i,
+    /ENFOQUE/i,
+  ];
+
+  for (const column of columns) {
+    const button = header.getByRole('button', { name: column });
+    await expect(button).toBeVisible();
+    const initial = await button.getAttribute('data-sort-direction');
+    await button.click();
+    const firstDirection = await button.getAttribute('data-sort-direction');
+    expect(firstDirection).toMatch(/^(asc|desc)$/);
+    expect(firstDirection).not.toBe(initial === 'none' ? null : initial);
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(header.locator('button[aria-pressed="true"]')).toHaveCount(1);
+
+    await button.click();
+    const secondDirection = await button.getAttribute('data-sort-direction');
+    expect(secondDirection).toMatch(/^(asc|desc)$/);
+    expect(secondDirection).not.toBe(firstDirection);
+    await expect(header.locator('button[aria-pressed="true"]')).toHaveCount(1);
+  }
+});
+
+test('badges de precios faltantes y estimación parcial se ven en la fila sin expandir', async ({ page }) => {
+  await page.unroute('**/api/proxy/prices?**');
+  await page.route('**/api/proxy/prices?**', async (route) => {
+    const url = new URL(route.request().url());
+    const ids = (url.searchParams.get('ids') || '').split(',').filter((id) => !/^T\d+_ARTEFACT_/i.test(id));
+    const locations = (url.searchParams.get('locations') || '').split(',').filter(Boolean);
+    const qualities = (url.searchParams.get('qualities') || '1').split(',').map(Number);
+    const now = new Date().toISOString();
+    const rows = ids.flatMap((item_id) => locations.flatMap((city) => qualities
+      .filter((quality) => item_id !== 'T4_MAIN_SWORD' || quality === 1)
+      .map((quality) => ({
+        item_id,
+        city,
+        quality,
+        sell_price_min: city === 'Black Market' ? 0 : 40_000,
+        sell_price_min_date: now,
+        sell_price_max: city === 'Black Market' ? 0 : 42_000,
+        sell_price_max_date: now,
+        buy_price_min: 0,
+        buy_price_min_date: '0001-01-01T00:00:00',
+        buy_price_max: city === 'Black Market' ? 60_000 : 0,
+        buy_price_max_date: now,
+      }))));
+    await route.fulfill({ json: rows });
+  });
+
+  await page.goto('/');
+  await page.locator('input[placeholder="Buscar objeto…"]').fill('patas de oso');
+  await chooseStyledOption(page, 'Tier', 'T8');
+  await chooseStyledOption(page, 'Encantamiento', '.2');
+  const missingRow = page.locator('button[class*="tableRow"]').filter({ hasText: 'T8.2' });
+  await expect(missingRow).toBeVisible();
+  await expect(missingRow.getByText('Faltan precios')).toBeVisible();
+  await expect(missingRow).toHaveAttribute('aria-expanded', 'false');
+
+  await page.getByRole('button', { name: /Editar/i }).click();
+  await chooseStyledOption(page, 'Calidad de venta', 'Esperada (calidades disponibles)');
+  await page.locator('input[placeholder="Buscar objeto…"]').fill('espada ancha');
+  await chooseStyledOption(page, 'Tier', 'T4');
+  await chooseStyledOption(page, 'Encantamiento', '.0');
+  const partialRow = page.locator('button[class*="tableRow"]').filter({ hasText: 'T4.0' });
+  await expect(partialRow).toBeVisible();
+  await expect(partialRow.getByText('Estimado parcial')).toBeVisible();
+  await expect(partialRow).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('la fila sin historial muestra guion y no desaparece con el mínimo de vendidos', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('input[placeholder="Buscar objeto…"]').fill('espada ancha');
+  await chooseStyledOption(page, 'Tier', 'T5');
+  await chooseStyledOption(page, 'Encantamiento', '.1');
+  const row = page.locator('button[class*="tableRow"]').filter({ hasText: 'T5.1' });
+  await expect(row).toBeVisible();
+  const soldCell = row.locator('[class*="soldCell"]');
+  await expect(soldCell).toContainText('—');
+  await expect(soldCell).toHaveAttribute('title', /Sin historial/);
+  await page.locator('[class*="minimumSold"] input').fill('999');
+  await expect(row).toBeVisible();
+  await expect(page.locator('[class*="minimumSoldHint"]')).toContainText('Sin historial no se oculta');
+});
+
 test('busca un item, carga su cotización, muestra edades API y cambia tiers/encantamientos', async ({ page }) => {
   await openBearPaws(page);
   await expect(page.locator('img[alt*="PATAS" i]').first()).toHaveAttribute('src', /T4_2H_DUALAXE_KEEPER/);
@@ -87,7 +214,7 @@ test('busca un item, carga su cotización, muestra edades API y cambia tiers/enc
       await expect(page.locator('img[alt*="PATAS" i]').first()).toHaveAttribute('src', new RegExp(`T${tier}_2H_DUALAXE_KEEPER(?:@${enchant})?`));
       await expect(page.getByText(/API.*(?:hace menos de 1 min|Sin datos)/i).first()).toBeVisible();
       const stats = await page.locator('[class*="rightPanel"] [class*="statValue"]').allInnerTexts();
-      expect(stats).toHaveLength(3);
+      expect(stats).toHaveLength(3); // investment, net profit, and margin remain the calculator summary
       expect(stats.join(' ')).not.toMatch(/NaN|undefined|null/i);
     }
   }
@@ -95,7 +222,7 @@ test('busca un item, carga su cotización, muestra edades API y cambia tiers/enc
   await tiers.getByRole('button', { name: '8', exact: true }).first().click();
   await tiers.getByRole('button', { name: '2', exact: true }).last().click();
   await page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first().click();
-  await expect(page.getByRole('status')).toContainText(/Materiales actualizados:\s*3\/3/);
+  await expect(page.locator('[class*="priceStatus"]')).toContainText(/Materiales actualizados:\s*3\/3/);
   const artifact = page.locator('[class*="matBlockArtifact"]');
   await expect(artifact).toHaveCount(1);
   const artifactPrice = Number((await artifact.locator('input').inputValue()).replace(/[^\d.]/g, ''));
@@ -103,21 +230,30 @@ test('busca un item, carga su cotización, muestra edades API y cambia tiers/enc
   await expect(artifact.getByText(/API.*hace menos de 1 min/i)).toBeVisible();
 });
 
-test('agregar al planner abre con el item actual y cierra con Escape', async ({ page }) => {
+test('agregar al planner muestra solo el objeto actual y permite editar cantidad', async ({ page }) => {
   await openBearPaws(page);
   await page.getByRole('button', { name: /AGREGAR AL PLANIFICADOR|ADD TO PLANNER/i }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByText(/AGREGAR ITEM AL PLANIFICADOR|ADD ITEM TO PLANNER/i)).toBeVisible();
-  const itemSearch = page.locator('input[role="combobox"]');
-  await expect(itemSearch).toHaveValue(/patas de oso/i);
-  await itemSearch.click();
-  await expect(page.getByRole('listbox')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('listbox')).toHaveCount(0);
-  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/patas de oso/i)).toBeVisible();
+  const quantity = dialog.getByRole('textbox', { name: 'Cantidad' });
+  await expect(quantity).toHaveValue('1');
+  await quantity.fill('3');
+  await expect(quantity).toHaveValue('3');
+  await expect(dialog.getByRole('switch')).toHaveCount(0);
   await page.getByRole('button', { name: 'Cerrar' }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test('tema Cerezo muestra la calculadora y el planner sin errores de consola', async ({ page }) => {
+  await openBearPaws(page);
+  await page.locator('button[class*="footerBtnGray"]').click();
+  await page.getByRole('button', { name: /Cerezo/i }).click();
+  await expect(page.locator('html')).toHaveClass(/theme-sakura/);
+  await expect(page.locator('[class*="rightPanel"] [class*="statValue"]')).toHaveCount(3);
+  await page.getByRole('button', { name: /AGREGAR AL PLANIFICADOR|ADD TO PLANNER/i }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
 });
 
 test('stress reproducible: abre y cierra el modal 500 veces sin nodos huérfanos', async ({ page }, testInfo) => {
@@ -149,15 +285,6 @@ test('stress reproducible: abre y cierra el modal 500 veces sin nodos huérfanos
   await testInfo.attach('stress-500-cycles.json', { body: Buffer.from(JSON.stringify(measurements, null, 2)), contentType: 'application/json' });
   expect(await page.locator('[role="dialog"]').count()).toBe(0);
   expect(measurements.nodeDelta).toBeLessThan(20);
-});
-
-test('flips: escanea cotizaciones Royal y BM con premium y transporte', async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: /FLIP BM/i }).click();
-    await page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first().click();
-  await expect(page.getByText(/rutas encontradas/i)).toBeVisible();
-  await expect(page.getByText(/ganancia estimada/i)).toBeVisible();
-  await expect(page.getByText(/Elder's Bear Paws|patas de oso/i).first()).toBeVisible();
 });
 
 test('recupera datos JSON válidos pero corruptos sin pantalla en blanco', async ({ page }) => {

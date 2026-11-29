@@ -11,7 +11,7 @@
   --button-base-bg: var(--surface);
 }
 
-/* ═══════════ Theme: Mochi (default) ═══════════ */
+/* ═══════════ Hearthforge default theme ═══════════ */
 :root,
 .theme-mochi {
   --bg: #fff7fa;
@@ -482,4 +482,8 @@ textarea {
   html.theme-sakura::after { font-size: 17px; top: 18px; right: 24px; }
   html.theme-sakura body::before,
   html.theme-sakura body::after { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }

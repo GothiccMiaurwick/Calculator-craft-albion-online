@@ -26,9 +26,11 @@ type Props = {
   locale: 'es' | 'en';
   prefix?: string;
   city?: string;
+  source?: string;
+  region?: string;
 };
 
-export default function PriceAge({ timestamp, locale, prefix, city }: Props) {
+export default function PriceAge({ timestamp, locale, prefix, city, source, region }: Props) {
   const [, setClock] = useState(0);
   useEffect(() => {
     return subscribeToAgeClock(() => setClock((value) => value + 1));
@@ -38,7 +40,7 @@ export default function PriceAge({ timestamp, locale, prefix, city }: Props) {
   const age = formatPriceAge(timestamp, locale);
   return (
     <span className={`${styles.age} ${styles[freshness]}`} title={timestamp || undefined}>
-      {prefix ? `${prefix} · ` : ''}{age}{city ? ` · ${city}` : ''}
+      {prefix ? `${prefix} · ` : ''}{age}{city ? ` · ${city}` : ''}{source ? ` · ${source}` : ''}{region ? ` · ${region.toUpperCase()}` : ''}
     </span>
   );
 }

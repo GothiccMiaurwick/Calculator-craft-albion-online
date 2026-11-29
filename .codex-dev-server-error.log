@@ -1,0 +1,44 @@
+Albion Data prices request failed: [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 85.10.203.209:443
+      at <unknown> (Error: connect EACCES 85.10.203.209:443) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '85.10.203.209',
+    port: 443
+  }
+}
+Albion Data prices request failed: [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 85.10.203.209:443
+      at <unknown> (Error: connect EACCES 85.10.203.209:443) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '85.10.203.209',
+    port: 443
+  }
+}
+Albion recipe request failed: [TypeError: fetch failed] {
+  [cause]: AggregateError: 
+      at ignore-listed frames {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error], [Error] ]
+  }
+}
+Albion recipe request failed: [TypeError: fetch failed] {
+  [cause]: AggregateError: 
+      at ignore-listed frames {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error], [Error] ]
+  }
+}
+[browser] Fetch Data Failed: Error: Market API error: 502
+    at fetchPrices (src/lib/api.ts:60:22)
+    at async Calculator.useCallback[fetchData] (src/components/Calculator.tsx:537:42)
+  58 |
+  59 |   const res = await fetch(url, { cache: 'no-store' });
+> 60 |   if (!res.ok) throw new Error(`Market API error: ${res.status}`);
+     |                      ^
+  61 |   const rows: MarketPrice[] = await res.json();
+  62 |   return rows.map((row) => ({
+  63 |     ...row, (src/components/Calculator.tsx:704:66)

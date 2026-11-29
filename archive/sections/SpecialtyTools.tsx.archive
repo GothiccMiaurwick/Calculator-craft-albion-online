@@ -4,8 +4,10 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, Package, Percent, Wallet } from 'lucide-react';
 import { FlameIcon, SparkleIcon, ChefIcon } from './Icons';
 import { AppView, useApp } from '@/lib/AppContext';
-import { getDisplayLocale, t } from '@/lib/i18n';
+import { t } from '@/lib/i18n';
+import { formatNumber } from '@/lib/numberFormat';
 import styles from './SpecialtyTools.module.css';
+import { calculateStationUsageFee } from '@/lib/calcEngine';
 
 type ToolView = Extract<AppView, 'refiner' | 'enchanter' | 'cooking'>;
 
@@ -33,12 +35,12 @@ function toNumber(value: string) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function formatNumber(value: number, locale: 'es' | 'en') {
-  return new Intl.NumberFormat(getDisplayLocale(locale), { maximumFractionDigits: 0 }).format(Math.round(value));
+function formatWholeNumber(value: number) {
+  return formatNumber(Math.round(value));
 }
 
-function formatPercent(value: number, locale: 'es' | 'en') {
-  return new Intl.NumberFormat(getDisplayLocale(locale), { maximumFractionDigits: 1 }).format(value);
+function formatPercent(value: number) {
+  return formatNumber(value, { maximumFractionDigits: 1 });
 }
 
 function Field({
@@ -52,11 +54,20 @@ function Field({
   onChange: (value: string) => void;
   suffix?: string;
 }) {
+  const [isFocused, setIsFocused] = useState(false);
+  const displayValue = value.trim() === '' ? '' : formatNumber(Number(value), { maximumFractionDigits: 20 });
+
   return (
     <label className={styles.field}>
       <span>{label}</span>
       <div className={styles.inputWrap}>
-        <input value={value} onChange={(event) => onChange(event.target.value)} inputMode="decimal" />
+        <input
+          value={isFocused ? value : displayValue}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          onChange={(event) => onChange(event.target.value)}
+          inputMode="decimal"
+        />
         {suffix ? <small>{suffix}</small> : null}
       </div>
     </label>
@@ -78,6 +89,8 @@ export default function SpecialtyTools({ view }: { view: ToolView }) {
   const [quantity, setQuantity] = useState('100');
   const [returnRate, setReturnRate] = useState(String(calculatorPreferences.returnRate));
   const [tax, setTax] = useState(String(calculatorPreferences.tax));
+  const [stationItemValue, setStationItemValue] = useState('');
+  const [stationRate, setStationRate] = useState('');
 
   const [resource, setResource] = useState<keyof typeof RESOURCE_NAMES>('ore');
   const [rawPrice, setRawPrice] = useState('800');
@@ -101,7 +114,7 @@ export default function SpecialtyTools({ view }: { view: ToolView }) {
     tax: toNumber(tax) / 100,
   };
 
-  const result = useMemo(() => {
+  const baseResult = useMemo(() => {
     if (view === 'refiner') {
       const rawUnits = common.quantity;
       const previousUnits = previousPrice === '0' ? 0 : common.quantity * 2;
@@ -149,6 +162,17 @@ export default function SpecialtyTools({ view }: { view: ToolView }) {
     view,
   ]);
 
+  const stationFee = calculateStationUsageFee(
+    stationItemValue.trim() ? toNumber(stationItemValue) : null,
+    common.quantity,
+    stationRate.trim() ? toNumber(stationRate) : null,
+  );
+  const result = {
+    ...baseResult,
+    investment: baseResult.investment + (stationFee ?? 0),
+    profit: baseResult.profit - (stationFee ?? 0),
+  };
+
   const margin = result.investment > 0 ? (result.profit / result.investment) * 100 : 0;
   const isProfit = result.profit >= 0;
   const adjustmentLabel =
@@ -179,6 +203,8 @@ export default function SpecialtyTools({ view }: { view: ToolView }) {
         <Field label={t(locale, 'quantity')} value={quantity} onChange={setQuantity} />
         <Field label={t(locale, 'returnRate')} value={returnRate} onChange={setReturnRate} suffix="%" />
         <Field label={locale === 'es' ? 'IMPUESTO' : 'TAX'} value={tax} onChange={setTax} suffix="%" />
+        <Field label={locale === 'es' ? 'VALOR DE OBJETO (MANUAL)' : 'ITEM VALUE (MANUAL)'} value={stationItemValue} onChange={setStationItemValue} suffix="IV" />
+        <Field label={locale === 'es' ? 'TARIFA ESTACIÓN / 100 NUTRICIÓN' : 'STATION FEE / 100 NUTRITION'} value={stationRate} onChange={setStationRate} suffix="S" />
       </section>
 
       {view === 'refiner' && (
@@ -258,11 +284,12 @@ export default function SpecialtyTools({ view }: { view: ToolView }) {
       )}
 
       <section className={styles.summary}>
-        <Metric label={t(locale, 'investment')} value={formatNumber(result.investment, locale)} />
-        <Metric label={adjustmentLabel} value={formatNumber(result.returned, locale)} tone="gold" />
-        <Metric label={t(locale, 'totalSaleValue')} value={formatNumber(result.netSale, locale)} />
-        <Metric label={t(locale, 'netProfit')} value={formatNumber(result.profit, locale)} tone={isProfit ? 'good' : 'bad'} />
-        <Metric label={t(locale, 'profitMargin')} value={`${formatPercent(margin, locale)}%`} tone={isProfit ? 'good' : 'bad'} />
+        <Metric label={t(locale, 'investment')} value={formatWholeNumber(result.investment)} />
+        <Metric label={locale === 'es' ? 'TARIFA DE ESTACIÓN' : 'STATION FEE'} value={stationFee === null ? (locale === 'es' ? 'No incluida' : 'Not included') : formatWholeNumber(stationFee)} />
+        <Metric label={adjustmentLabel} value={formatWholeNumber(result.returned)} tone="gold" />
+        <Metric label={t(locale, 'totalSaleValue')} value={formatWholeNumber(result.netSale)} />
+        <Metric label={t(locale, 'netProfit')} value={formatWholeNumber(result.profit)} tone={isProfit ? 'good' : 'bad'} />
+        <Metric label={t(locale, 'profitMargin')} value={`${formatPercent(margin)}%`} tone={isProfit ? 'good' : 'bad'} />
         <div className={styles.callout}>
           <Percent size={16} />
           <span>
@@ -276,6 +303,7 @@ export default function SpecialtyTools({ view }: { view: ToolView }) {
           </span>
         </div>
       </section>
+      {stationFee === null && <p>{locale === 'es' ? 'Ingresa el valor de objeto mostrado por el juego y la tarifa vigente de la estación; la API no proporciona el valor de objeto.' : 'Enter the item value shown in game and the current station rate; the API does not provide item value.'}</p>}
 
       <section className={styles.auditStrip}>
         <Wallet size={16} />

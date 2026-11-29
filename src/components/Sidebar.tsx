@@ -48,6 +48,7 @@ export default function Sidebar() {
     setSelectedTreeItem,
     selectedTreeItem,
     currentView,
+    selectedItem,
     setCurrentView,
     calculatorPreferences,
     setCalculatorPreferences,
@@ -76,6 +77,18 @@ export default function Sidebar() {
     }
     didApplyInitialMobileCollapse.current = true;
   }, [setSidebarCollapsed, sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!selectedTreeItem) return;
+    for (const category of CATEGORIES) {
+      const subcategory = category.subcategories.find((entry) => entry.items.some((item) => item.id === selectedTreeItem.id));
+      if (subcategory) {
+        setExpandedCat(category.id);
+        setExpandedSub(subcategory.id);
+        break;
+      }
+    }
+  }, [selectedTreeItem]);
 
   const searchableItems = useMemo(() => (
     CATEGORIES.flatMap((cat) => (
@@ -150,52 +163,52 @@ export default function Sidebar() {
     }
   };
 
+  const goHome = () => {
+    setSelectedItem(null);
+    setCurrentView('calculator');
+    setExpandedCat(null);
+    setExpandedSub(null);
+    if (window.location.pathname !== '/') router.push('/');
+  };
+
   return (
     <aside className={clsx(styles.sidebar, sidebarCollapsed && styles.sidebarCollapsed)}>
       {sidebarCollapsed ? (
-        <button
-          className={styles.collapseBtn}
-          onClick={() => setSidebarCollapsed(false)}
-          aria-label={t(locale, 'expandSidebar')}
-          title={t(locale, 'expandSidebar')}
-        >
-          <PanelIcon size={18} side="right" />
+        <button type="button" className={styles.brandIcon} onClick={() => setSidebarCollapsed(false)} aria-label={t(locale, 'expandSidebar')} title={t(locale, 'expandSidebar')}>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" fill="currentColor" />
+          </svg>
         </button>
       ) : (
       <>
       <div className={styles.brand}>
-        <div className={styles.brandIcon}>
+        <span className={styles.brandMark} aria-hidden="true">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" fill="currentColor" />
           </svg>
-        </div>
-        <div className={styles.brandText}>
-          <span className={styles.brandName}>MOCHI CRAFT</span>
+        </span>
+        <button type="button" className={styles.brandText} onClick={goHome} aria-label="Ir al inicio de Hearthforge">
+          <span className={styles.brandName}>HEARTHFORGE</span>
           <span className={styles.brandVersion}>✦ BETA ✦</span>
-        </div>
+        </button>
         <button
           className={styles.headerAction}
           onClick={() => setSidebarCollapsed(true)}
           aria-label={t(locale, 'collapseSidebar')}
           title={t(locale, 'collapseSidebar')}
         >
-          <PanelIcon size={16} side="left" />
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" fill="currentColor" />
+          </svg>
         </button>
       </div>
 
       <div className={styles.tabs}>
         <button
-          className={clsx(styles.tab, currentView === 'calculator' && styles.tabActive)}
-          onClick={() => navigateTo('calculator')}
+          className={clsx(styles.tab, currentView === 'calculator' && !selectedItem && styles.tabActive)}
+          onClick={goHome}
         >
-          {t(locale, 'calculator')}
-        </button>
-        <button
-          className={clsx(styles.tab, currentView === 'flipper' && styles.tabActive)}
-          onClick={() => navigateTo('flipper')}
-          title={locale === 'es' ? 'Flipping al Mercado Negro' : 'Black Market flipping'}
-        >
-          {locale === 'es' ? 'FLIP BM' : 'BM FLIP'}
+          {locale === 'es' ? 'BENEFICIOS' : 'PROFITS'}
         </button>
         <button
           className={clsx(styles.tab, currentView === 'planner' && styles.tabActive)}

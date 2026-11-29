@@ -1,3 +1,5 @@
+import { getMarketplaceTaxRate } from './gameConstants';
+
 export type FlipCalculationInput = {
   royalPurchasePrice: number;
   blackMarketBid: number;
@@ -14,6 +16,10 @@ export type FlipCalculation = {
   margin: number;
 };
 
+export function isMarketOrderCrossed(bestBuy: number, bestSell: number): boolean {
+  return Number.isFinite(bestBuy) && Number.isFinite(bestSell) && bestBuy > 0 && bestSell > 0 && bestBuy >= bestSell;
+}
+
 /** Instant buy on Royal and instant sell into the Black Market's best bid. */
 export function calculateFlip(input: FlipCalculationInput): FlipCalculation | null {
   const purchase = Number(input.royalPurchasePrice);
@@ -21,7 +27,7 @@ export function calculateFlip(input: FlipCalculationInput): FlipCalculation | nu
   const transport = Number(input.transportCost ?? 0);
   if (![purchase, bid, transport].every(Number.isFinite) || purchase <= 0 || bid <= 0 || transport < 0) return null;
 
-  const saleTax = input.premium ? 4 : 8;
+  const saleTax = getMarketplaceTaxRate(input.premium, 'instant');
   const taxSilver = Math.ceil(bid * saleTax / 100);
   const netSale = bid - taxSilver;
   const totalCost = purchase + transport;

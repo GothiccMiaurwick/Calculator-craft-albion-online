@@ -11,8 +11,8 @@ const nunito = Nunito({
 });
 
 export const metadata: Metadata = {
-  title: "Mochi Craft",
-  description: "Advanced crafting and market calculator for Albion Online",
+  title: "Hearthforge",
+  description: "Crafting and market tools for Albion Online",
   icons: {
     icon: [{ url: "/iconPageGreatHammer.png", type: "image/png" }],
   },

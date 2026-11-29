@@ -12,9 +12,10 @@ import { getItemImageUrl, CITIES, SERVERS } from '@/lib/items';
 import { useApp } from '@/lib/AppContext';
 import type { MarketPriceMetadata, ResourceRow } from '@/lib/AppContext';
 import { ARTIFACT_BASE_DATA } from '@/lib/artifacts';
-import { getArtifactCategoryName, getArtifactNameByBaseId, getDisplayLocale, getItemNameByBaseId, getJournalDisplayName, getJournalWorkerName, getResourceLabel, translateLooseUiLabel } from '@/lib/i18n';
+import { getArtifactCategoryName, getArtifactNameByBaseId, getItemNameByBaseId, getJournalDisplayName, getJournalWorkerName, getResourceLabel, translateLooseUiLabel } from '@/lib/i18n';
 import { fetchPrices } from '@/lib/api';
 import PriceAge from '@/components/PriceAge';
+import { formatNumber } from '@/lib/numberFormat';
 
 const ICON_MAP: Record<string, ReactNode> = {
   Sword: <SwordIcon size={22} />,
@@ -127,9 +128,9 @@ function getTierGroupColor(tierGroup: number): string {
   return '#ffffff';
 }
 
-function fmt(n: number, localeCode: string) {
+function fmt(n: number) {
   if (n === 0) return '';
-  return n.toLocaleString(localeCode);
+  return formatNumber(n);
 }
 
 function getResourceItemId(tier: string, resourceApi: string) {
@@ -156,6 +157,10 @@ function splitItemIds(ids: string[], maxPathLength = 2700) {
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
+}
+
+function canonicalPriceId(id: string) {
+  return id.toUpperCase().replace(/_LEVEL([1-4])(?=@\1$|$)/, '');
 }
 
 function normalizeSearchText(value: string) {
@@ -222,10 +227,9 @@ interface PriceInputProps {
   placeholder?: string;
   className?: string;
   style?: CSSProperties;
-  localeCode: string;
 }
 
-function PriceInput({ value, onChange, placeholder, className, style, localeCode }: PriceInputProps) {
+function PriceInput({ value, onChange, placeholder, className, style }: PriceInputProps) {
   const [localValue, setLocalValue] = useState('');
   const [isFocused, setIsFocused] = useState(false);
 
@@ -246,7 +250,7 @@ function PriceInput({ value, onChange, placeholder, className, style, localeCode
     setIsFocused(false);
     const num = parseInt(localValue, 10) || 0;
     onChange(num.toString());
-    setLocalValue(fmt(num, localeCode));
+    setLocalValue(fmt(num));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -259,7 +263,7 @@ function PriceInput({ value, onChange, placeholder, className, style, localeCode
     <input
       className={className}
       style={style}
-      value={isFocused ? localValue : fmt(value, localeCode)}
+      value={isFocused ? localValue : fmt(value)}
       onFocus={handleFocus}
       onBlur={handleBlur}
       onChange={handleChange}
@@ -279,6 +283,7 @@ export default function DatabasePage() {
     setSpecs,
     artifactPrices,
     setArtifactPrices,
+    setItemOverrides,
     calculatorPreferences,
     server,
     setAllMarketPrices,
@@ -286,7 +291,6 @@ export default function DatabasePage() {
     setMarketPriceMetadata,
   } = useApp();
   const locale = calculatorPreferences.locale;
-  const localeCode = getDisplayLocale(locale);
   const dbText = DB_TEXT[locale];
   const [tab, setTab] = useState<'recursos' | 'diarios' | 'artefactos' | 'specs'>('recursos');
   const [specsSearch, setSpecsSearch] = useState('');
@@ -316,7 +320,7 @@ export default function DatabasePage() {
     const nextPrices: Record<string, number> = {};
     const nextMetadata: Record<string, MarketPriceMetadata> = {};
     const nextArtifacts: Record<string, number> = {};
-    const journalUpdates: Record<string, Record<string, { buy?: number; sell?: number }>> = {};
+    const journalUpdates: Record<string, Record<string, { buy?: number; sell?: number; buyUpdatedAt?: string; sellUpdatedAt?: string }>> = {};
     const resourceCounts: Record<string, number> = Object.fromEntries(RESOURCE_OPTIONS.map((option) => [option.id, 0]));
 
     try {
@@ -364,7 +368,7 @@ export default function DatabasePage() {
 
         nextArtifacts[itemId] = result.sell_price_min;
         nextPrices[itemId] = result.sell_price_min;
-        nextMetadata[itemId] = { city: result.city, updatedAt: result.sell_price_min_date, side: 'sell' };
+        nextMetadata[itemId] = { city: result.city, updatedAt: result.sell_price_min_date, sellUpdatedAt: result.sell_price_min_date, buyUpdatedAt: result.buy_price_max_date, side: 'sell', source: 'Albion Online Data Project', region: server };
       }
 
       const journalEntries = journals.flatMap((journal) => {
@@ -388,21 +392,45 @@ export default function DatabasePage() {
         if (!purchase && !sale) continue;
         journalUpdates[journal.name] ??= {};
         journalUpdates[journal.name][row.tier] = {
-          ...(purchase ? { buy: purchase.sell_price_min } : {}),
-          ...(sale ? { sell: sale.buy_price_max } : {}),
+          ...(purchase ? { buy: purchase.sell_price_min, buyUpdatedAt: purchase.sell_price_min_date } : {}),
+          ...(sale ? { sell: sale.buy_price_max, sellUpdatedAt: sale.buy_price_max_date } : {}),
         };
-        if (purchase) nextMetadata[emptyId] = { city: purchase.city, updatedAt: purchase.sell_price_min_date, side: 'sell' };
-        if (sale) nextMetadata[filledId] = { city: sale.city, updatedAt: sale.buy_price_max_date, side: 'buy' };
+        if (purchase) nextMetadata[emptyId] = { city: purchase.city, updatedAt: purchase.sell_price_min_date, sellUpdatedAt: purchase.sell_price_min_date, buyUpdatedAt: purchase.buy_price_max_date, side: 'sell', source: 'Albion Online Data Project', region: server };
+        if (sale) nextMetadata[filledId] = { city: sale.city, updatedAt: sale.buy_price_max_date, sellUpdatedAt: sale.sell_price_min_date, buyUpdatedAt: sale.buy_price_max_date, side: 'buy', source: 'Albion Online Data Project', region: server };
       }
 
       setResources((previous) => previous.map((row) => ({ ...row, ...(resourceUpdates[row.tier] ?? {}) })));
       setArtifactPrices((previous) => ({ ...previous, ...nextArtifacts }));
       setJournals((previous) => previous.map((journal) => ({
         ...journal,
-        rows: journal.rows.map((row) => ({ ...row, ...(journalUpdates[journal.name]?.[row.tier] ?? {}) })),
+        rows: journal.rows.map((row) => {
+          const update = journalUpdates[journal.name]?.[row.tier];
+          return update ? {
+            ...row,
+            ...update,
+            source: 'api' as const,
+            ...(update.buy !== undefined ? { buySource: 'api' as const } : {}),
+            ...(update.sell !== undefined ? { sellSource: 'api' as const } : {}),
+          } : row;
+        }),
       })));
       setAllMarketPrices((previous) => ({ ...previous, ...nextPrices }));
       setMarketPriceMetadata((previous) => ({ ...previous, ...nextMetadata }));
+
+      // A deliberate database refresh replaces calculator overrides only for
+      // entries that received a fresh database price. Empty API results leave
+      // the user's manual calculator value intact.
+      const refreshedPriceIds = new Set(Object.keys(nextPrices).map(canonicalPriceId));
+      if (refreshedPriceIds.size > 0) {
+        setItemOverrides((previous) => Object.fromEntries(
+          Object.entries(previous).flatMap(([craftId, overrides]) => {
+            const remaining = Object.fromEntries(
+              Object.entries(overrides).filter(([materialId]) => !refreshedPriceIds.has(canonicalPriceId(materialId)))
+            );
+            return Object.keys(remaining).length > 0 ? [[craftId, remaining]] : [];
+          })
+        ));
+      }
 
       const resourceSummary = RESOURCE_OPTIONS.map((option) => {
         const label = locale === 'es' ? option.labelEs : option.labelEn;
@@ -464,7 +492,7 @@ export default function DatabasePage() {
         ji !== jIdx ? j : {
           ...j,
           rows: j.rows.map((r, ri) =>
-            ri !== rIdx ? r : { ...r, [field]: parseInt(value, 10) || 0 }
+            ri !== rIdx ? r : { ...r, [field]: parseInt(value, 10) || 0, [`${field}Source`]: 'manual' as const, source: 'manual' as const, editedAt: new Date().toISOString() }
           ),
         }
       )
@@ -542,15 +570,13 @@ export default function DatabasePage() {
                             <img
                               src={getItemImageUrl(itemId)}
                               alt={`${label} ${row.tier}`}
-                              className={styles.resourceImg}
-                            />
+                              className={styles.resourceImg} width={64} height={64} loading="lazy" />
                             <div className={styles.priceInputWrap}>
                               <PriceInput
                                 className={styles.resourcePriceInput}
                                 value={row[field]}
                                 onChange={(val) => updateResource(resourceIndex, field, val)}
                                 placeholder="0"
-                                localeCode={localeCode}
                               />
                               <small className={styles.priceMeta}><PriceAge timestamp={priceMeta?.updatedAt} locale={locale} prefix="API" city={priceMeta?.city} /></small>
                             </div>
@@ -574,8 +600,7 @@ export default function DatabasePage() {
                 <img
                   src={getItemImageUrl(`T4_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}_EMPTY`)}
                   alt={getJournalDisplayName(journal.name, journal.subtitle, locale)}
-                  className={styles.journalIconImg}
-                />
+                  className={styles.journalIconImg} width={64} height={64} loading="lazy" />
                 <div>
                   <div className={styles.journalName}>{getJournalDisplayName(journal.name, journal.subtitle, locale)}</div>
                   <div className={styles.journalSub}>{getJournalWorkerName(journal.subtitle, locale)}</div>
@@ -602,9 +627,10 @@ export default function DatabasePage() {
                           value={row.buy}
                           onChange={(val) => updateJournal(jIdx, rIdx, 'buy', val)}
                           placeholder="0"
-                          localeCode={localeCode}
                         />
-                        <small className={styles.priceMeta}><PriceAge timestamp={marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}_EMPTY`]?.updatedAt} locale={locale} prefix="API" city={marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}_EMPTY`]?.city} /></small>
+                        <small className={styles.priceMeta}>{(row.buySource ?? row.source) === 'manual'
+                          ? `${locale === 'es' ? 'Manual editado' : 'Manual edited'} ${row.editedAt ? new Date(row.editedAt).toLocaleString(locale === 'es' ? 'es-CO' : 'en-US') : ''}`
+                          : <PriceAge timestamp={row.buyUpdatedAt ?? marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}_EMPTY`]?.updatedAt} locale={locale} prefix={(row.buySource ?? row.source) === 'api' ? 'API' : (locale === 'es' ? 'Sin datos' : 'No data')} city={marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}_EMPTY`]?.city} />}</small>
                         </div>
                       </td>
                       <td className={styles.tdInput}>
@@ -614,9 +640,10 @@ export default function DatabasePage() {
                           value={row.sell}
                           onChange={(val) => updateJournal(jIdx, rIdx, 'sell', val)}
                           placeholder="0"
-                          localeCode={localeCode}
                         />
-                        <small className={styles.priceMeta}><PriceAge timestamp={marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}`]?.updatedAt} locale={locale} prefix="API" city={marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}`]?.city} /></small>
+                        <small className={styles.priceMeta}>{(row.sellSource ?? row.source) === 'manual'
+                          ? `${locale === 'es' ? 'Manual editado' : 'Manual edited'} ${row.editedAt ? new Date(row.editedAt).toLocaleString(locale === 'es' ? 'es-CO' : 'en-US') : ''}`
+                          : <PriceAge timestamp={row.sellUpdatedAt ?? marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}`]?.updatedAt} locale={locale} prefix={(row.sellSource ?? row.source) === 'api' ? 'API' : (locale === 'es' ? 'Sin datos' : 'No data')} city={marketPriceMetadata[`T${row.tier.replace('T', '')}_${JOURNAL_IMG_MAP[journal.subtitle] || 'JOURNAL_WARRIOR'}`]?.city} />}</small>
                         </div>
                       </td>
                     </tr>
@@ -648,15 +675,13 @@ export default function DatabasePage() {
                         <img
                           src={getItemImageUrl(fullId)}
                           alt={displayName}
-                          className={styles.resourceImg}
-                        />
+                          className={styles.resourceImg} width={64} height={64} loading="lazy" />
                         <div className={styles.priceInputWrap}>
                           <PriceInput
                             className={styles.resourcePriceInput}
                             value={artifactPrices[fullId] || 0}
                             onChange={(val) => updateArtifactPrice(fullId, val)}
                             placeholder="0"
-                            localeCode={localeCode}
                           />
                           <small className={styles.priceMeta}><PriceAge timestamp={marketPriceMetadata[fullId]?.updatedAt} locale={locale} prefix="API" city={marketPriceMetadata[fullId]?.city} /></small>
                         </div>
