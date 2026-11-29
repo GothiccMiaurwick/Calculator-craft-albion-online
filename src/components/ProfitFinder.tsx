@@ -23,8 +23,10 @@ const PRICE_BATCH_SIZE = 80;
 const HISTORY_BATCH_SIZE = 80;
 const PRICE_REQUEST_CONCURRENCY = 2;
 const PRICE_BATCH_DELAY_MS = 250;
+const PRICE_QUOTE_COMMIT_BATCHES = 4;
 const HISTORY_REQUEST_CONCURRENCY = 1;
 const HISTORY_BATCH_DELAY_MS = 500;
+const ROW_CALCULATION_SLICE_MS = 6;
 const BLACK_MARKET = 'Black Market';
 const QUALITY_VALUES = [1, 2, 3, 4, 5] as const;
 
@@ -268,29 +270,79 @@ export default function ProfitFinder() {
   const historyRequested = useRef(new Set<string>());
   const eligibleHistoryRequestsRef = useRef<Array<{ itemId: string; city: string; quality: number; key: string }>>([]);
   const [pricesReady, setPricesReady] = useState(false);
+  const [candidates, setCandidates] = useState<FinderCandidate[]>([]);
+  const [allMaterialIds, setAllMaterialIds] = useState<string[]>([]);
+  const [candidatesReady, setCandidatesReady] = useState(false);
+  const [priorityRows, setPriorityRows] = useState<FinderRow[]>([]);
+  const [priorityRowsReady, setPriorityRowsReady] = useState(false);
 
   useEffect(() => () => {
     if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current);
   }, []);
 
-  const candidates = useMemo<FinderCandidate[]>(() => CATEGORIES.flatMap((category) => category.subcategories.flatMap((subcategory) => subcategory.items.flatMap((treeItem) => (
-    TIERS.flatMap((tier) => ENCHANTS.flatMap((enchant) => {
-      const item = treeItem.tiers[tier]?.[enchant];
-      if (!item) return [];
-      const treeName = getTreeItemName(treeItem, locale);
-      const categoryName = getCategoryName(category, locale);
-      const subcategoryName = getSubcategoryName(subcategory, locale);
-      return [{
-        item, treeItem, tier, enchant,
-        categoryId: category.id,
-        subcategoryId: subcategory.id,
-        categoryName,
-        subcategoryName,
-        treeName,
-        searchText: searchNormalize(`${treeName} ${getItemName(item, locale)} ${item.id} ${categoryName} ${subcategoryName}`),
-      }];
-    }))
-  )))), [locale]);
+  useEffect(() => {
+    let isCancelled = false;
+    let timer: number | undefined;
+    const result: FinderCandidate[] = [];
+    const materialIds = new Set<string>();
+    setCandidatesReady(false);
+
+    function* generateCandidates() {
+      for (const category of CATEGORIES) {
+        const categoryName = getCategoryName(category, locale);
+        for (const subcategory of category.subcategories) {
+          const subcategoryName = getSubcategoryName(subcategory, locale);
+          for (const treeItem of subcategory.items) {
+            const treeName = getTreeItemName(treeItem, locale);
+            for (const tier of TIERS) {
+              for (const enchant of ENCHANTS) {
+                const item = treeItem.tiers[tier]?.[enchant];
+                if (!item) continue;
+                for (const material of getFallbackRecipe(item.id)) materialIds.add(material.id);
+                yield {
+                  item,
+                  treeItem,
+                  tier,
+                  enchant,
+                  categoryId: category.id,
+                  subcategoryId: subcategory.id,
+                  categoryName,
+                  subcategoryName,
+                  treeName,
+                  searchText: searchNormalize(`${treeName} ${getItemName(item, locale)} ${item.id} ${categoryName} ${subcategoryName}`),
+                } satisfies FinderCandidate;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const iterator = generateCandidates();
+    const processChunk = () => {
+      if (isCancelled) return;
+      const deadline = performance.now() + ROW_CALCULATION_SLICE_MS;
+      let next = iterator.next();
+      while (!next.done) {
+        result.push(next.value);
+        if (performance.now() >= deadline) break;
+        next = iterator.next();
+      }
+      if (next.done) {
+        setCandidates(result);
+        setAllMaterialIds(Array.from(materialIds));
+        setCandidatesReady(true);
+      } else {
+        timer = window.setTimeout(processChunk, 0);
+      }
+    };
+
+    processChunk();
+    return () => {
+      isCancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [locale]);
 
   const maximumSpecs = useMemo(() => maxSpecLevels(), []);
   const activeSpecs = specsSource === 'max' ? maximumSpecs : specs;
@@ -302,12 +354,11 @@ export default function ProfitFinder() {
     dailyBonus,
   }), [returnLocation, calculatorPreferences.hideoutQuality, calculatorPreferences.hideoutPower, useFocus, dailyBonus]);
 
-  const allMaterialIds = useMemo(() => Array.from(new Set(candidates.flatMap(({ item }) => getFallbackRecipe(item.id).map((material) => material.id)))), [candidates]);
   const itemIds = useMemo(() => candidates.map(({ item }) => item.id), [candidates]);
   const priceRequestIds = useMemo(() => Array.from(new Set([...itemIds, ...allMaterialIds])), [itemIds, allMaterialIds]);
 
   useEffect(() => {
-    if (!hasHydratedStorage) return;
+    if (!hasHydratedStorage || !candidatesReady) return;
     let isCancelled = false;
     const selectedCandidate = candidates.find(({ item }) => item.id === selectedItem?.id);
     const priorityCandidates = selectedCandidate
@@ -317,6 +368,33 @@ export default function ProfitFinder() {
     const priorityPriceIds = priceRequestIds.filter((id) => priorityIds.has(id));
     const backgroundPriceIds = priceRequestIds.filter((id) => !priorityIds.has(id));
     const priceJobs: Array<() => Promise<void>> = [];
+    let pendingQuotes: ReturnType<typeof convertPriceRows>['quotes'] = {};
+    let pendingBuyOrders: ReturnType<typeof convertPriceRows>['buyOrders'] = {};
+    let pendingClearedQuoteKeys: string[] = [];
+    let pendingQuoteBatches = 0;
+    const commitPendingQuotes = () => {
+      if (pendingQuoteBatches === 0) return;
+      const quoteBatch = pendingQuotes;
+      const buyOrderBatch = pendingBuyOrders;
+      const clearedKeys = pendingClearedQuoteKeys;
+      pendingQuotes = {};
+      pendingBuyOrders = {};
+      pendingClearedQuoteKeys = [];
+      pendingQuoteBatches = 0;
+      setUnavailableQuotes((previous) => {
+        const next = new Set(previous);
+        for (const key of clearedKeys) next.add(key);
+        for (const key of Object.keys(quoteBatch)) next.delete(key);
+        return next;
+      });
+      if (clearedKeys.length || Object.keys(quoteBatch).length) setLiveQuotes((previous) => {
+        const next = { ...previous };
+        for (const key of clearedKeys) delete next[key];
+        return { ...next, ...quoteBatch };
+      });
+      if (Object.keys(buyOrderBatch).length) setBuyOrderQuotes((previous) => ({ ...previous, ...buyOrderBatch }));
+      setBestCommitVersion((version) => version + 1);
+    };
     for (const batch of [...chunk(priorityPriceIds, PRICE_BATCH_SIZE), ...chunk(backgroundPriceIds, PRICE_BATCH_SIZE)]) {
       priceJobs.push(async () => {
         const rows = await fetchPrices(batch, server, [...CITIES, BLACK_MARKET], () => {
@@ -326,18 +404,11 @@ export default function ProfitFinder() {
         try { await writeBrowserMarketSnapshot(server, rows, []); } catch { /* storage quota must not discard a successful network result */ }
         if (isCancelled) return;
         const received = convertPriceRows(rows, server);
-        setUnavailableQuotes((previous) => {
-          const next = new Set(previous);
-          for (const key of received.clearedQuoteKeys) next.add(key);
-          for (const key of Object.keys(received.quotes)) next.delete(key);
-          return next;
-        });
-        if (received.clearedQuoteKeys.length || Object.keys(received.quotes).length) setLiveQuotes((previous) => {
-          const next = { ...previous };
-          for (const key of received.clearedQuoteKeys) delete next[key];
-          return { ...next, ...received.quotes };
-        });
-        if (Object.keys(received.buyOrders).length) setBuyOrderQuotes((previous) => ({ ...previous, ...received.buyOrders }));
+        Object.assign(pendingQuotes, received.quotes);
+        Object.assign(pendingBuyOrders, received.buyOrders);
+        pendingClearedQuoteKeys.push(...received.clearedQuoteKeys);
+        pendingQuoteBatches += 1;
+        if (pendingQuoteBatches >= PRICE_QUOTE_COMMIT_BATCHES) commitPendingQuotes();
       });
     }
     historyRequested.current.clear();
@@ -345,7 +416,7 @@ export default function ProfitFinder() {
     setLoadState((previous) => ({ ...previous, active: true, phase: 'prices', retrying: false, done: 0, total: priceJobs.length, failures: 0, rateLimitFailures: 0, hasCachedData: Object.values(marketQuotes).some((quote) => quote.server === server) }));
     void (async () => {
       let cacheSnapshotAt: number | null = null;
-      const applyCachedSnapshot = (cached: Awaited<ReturnType<typeof readBrowserMarketSnapshot>>, isFullSnapshot = false) => {
+      const applyCachedSnapshot = (cached: Awaited<ReturnType<typeof readBrowserMarketSnapshot>>) => {
         if (isCancelled) return;
         if (cached.prices.length) {
           const converted = convertPriceRows(cached.prices, server);
@@ -363,7 +434,6 @@ export default function ProfitFinder() {
         if (hasCachedData) {
           setLoadState((previous) => ({ ...previous, hasCachedData: true, lastSuccessAt: previous.lastSuccessAt ?? cached.cachedAt }));
           setBestCommitVersion((version) => version + 1);
-          if (isFullSnapshot) setBackgroundRecalcVersion((version) => version + 1);
         }
       };
       try {
@@ -371,12 +441,6 @@ export default function ProfitFinder() {
         if (isCancelled) return;
         cacheSnapshotAt = cached.cachedAt;
         applyCachedSnapshot(cached);
-        // Hydrate the rest of the cached catalogue in the background after the
-        // selected tier/enchantment can already render from its small snapshot.
-        window.setTimeout(() => {
-          if (isCancelled) return;
-          void readBrowserMarketSnapshot(server).then((snapshot) => applyCachedSnapshot(snapshot, true)).catch(() => undefined);
-        }, 0);
       } catch {
         // IndexedDB is an optional acceleration layer; continue with app memory and the network.
       }
@@ -406,6 +470,7 @@ export default function ProfitFinder() {
       };
       await Promise.all(Array.from({ length: PRICE_REQUEST_CONCURRENCY }, worker));
       if (isCancelled) return;
+      commitPendingQuotes();
       setLoadState((previous) => ({
         ...previous,
         active: false,
@@ -421,7 +486,7 @@ export default function ProfitFinder() {
     return () => {
       isCancelled = true;
     };
-  }, [hasHydratedStorage, server, priceRequestIds, refreshToken, marketQuotes, candidates, selectedItem?.id]);
+  }, [hasHydratedStorage, candidatesReady, server, priceRequestIds, refreshToken, marketQuotes, candidates, selectedItem?.id]);
 
   const allQuotes = useMemo(() => ({ ...marketQuotes, ...liveQuotes }), [marketQuotes, liveQuotes]);
   const priceFor = useCallback((itemId: string, market: MarketDestination, city: string, q: number) => {
@@ -593,27 +658,117 @@ export default function ProfitFinder() {
 
   const deferredQuery = useDeferredValue(query);
   const filterQuery = searchNormalize(deferredQuery);
+  const priorityQuery = searchNormalize(query);
   const hasNarrowingFilter = Boolean(filterQuery) || categoryFilter !== 'all' || tierFilter !== 'all' || enchantFilter !== 'all';
+  const hasPriorityFilter = Boolean(priorityQuery) || categoryFilter !== 'all' || tierFilter !== 'all' || enchantFilter !== 'all';
   const priorityCandidates = useMemo(() => {
-    if (tierFilter !== 'all' || enchantFilter !== 'all' || categoryFilter !== 'all' || filterQuery) {
+    if (tierFilter !== 'all' || enchantFilter !== 'all' || categoryFilter !== 'all' || priorityQuery) {
       const filtered = candidates.filter((candidate) => (
         (tierFilter === 'all' || candidate.tier === Number(tierFilter))
         && (enchantFilter === 'all' || candidate.enchant === Number(enchantFilter))
         && (categoryFilter === 'all' || candidate.categoryId === categoryFilter)
-        && (!filterQuery || candidate.searchText.includes(filterQuery))
+        && (!priorityQuery || candidate.searchText.includes(priorityQuery))
       ));
       if (filtered.length) return filtered.slice(0, 200);
     }
     const selectedCandidate = candidates.find(({ item }) => item.id === selectedItem?.id);
     if (selectedCandidate) return candidates.filter((candidate) => candidate.tier === selectedCandidate.tier && candidate.enchant === selectedCandidate.enchant);
     return candidates.slice(0, 80);
-  }, [candidates, selectedItem?.id, tierFilter, enchantFilter, categoryFilter, filterQuery]);
+  }, [candidates, selectedItem?.id, tierFilter, enchantFilter, categoryFilter, priorityQuery]);
+  const priorityRefreshes = useRef(new Set<string>());
+  useEffect(() => {
+    if (!hasHydratedStorage || !hasPriorityFilter || priorityCandidates.length === 0) return;
+    let isCancelled = false;
+    const itemIds = Array.from(new Set(priorityCandidates.flatMap(({ item }) => [
+      item.id,
+      ...getFallbackRecipe(item.id).map((material) => material.id),
+    ])));
+    const refreshKey = JSON.stringify([server, refreshToken, itemIds]);
+    if (priorityRefreshes.current.has(refreshKey)) return;
+    priorityRefreshes.current.add(refreshKey);
+
+    const applyRows = (rows: MarketPrice[]) => {
+      if (isCancelled) return;
+      const received = convertPriceRows(rows, server);
+      setUnavailableQuotes((previous) => {
+        const next = new Set(previous);
+        for (const key of received.clearedQuoteKeys) next.add(key);
+        for (const key of Object.keys(received.quotes)) next.delete(key);
+        return next;
+      });
+      if (received.clearedQuoteKeys.length || Object.keys(received.quotes).length) setLiveQuotes((previous) => {
+        const next = { ...previous };
+        for (const key of received.clearedQuoteKeys) delete next[key];
+        return { ...next, ...received.quotes };
+      });
+      if (Object.keys(received.buyOrders).length) setBuyOrderQuotes((previous) => ({ ...previous, ...received.buyOrders }));
+    };
+
+    void (async () => {
+      try {
+        const cached = await readBrowserMarketSnapshot(server, itemIds);
+        if (isCancelled) return;
+        if (cached.prices.length) applyRows(cached.prices);
+        for (const [index, batch] of chunk(itemIds, PRICE_BATCH_SIZE).entries()) {
+          const rows = await fetchPrices(batch, server, [...CITIES, BLACK_MARKET]);
+          if (isCancelled) return;
+          try { await writeBrowserMarketSnapshot(server, rows, []); } catch { /* a successful quote remains usable if cache storage fails */ }
+          applyRows(rows);
+          if (!isCancelled && index < Math.ceil(itemIds.length / PRICE_BATCH_SIZE) - 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, PRICE_BATCH_DELAY_MS));
+          }
+        }
+      } catch {
+        // The main catalogue loader remains active if a targeted refresh fails.
+      } finally {
+        if (isCancelled) priorityRefreshes.current.delete(refreshKey);
+      }
+    })();
+
+    return () => { isCancelled = true; };
+  }, [hasHydratedStorage, hasPriorityFilter, priorityCandidates, server, refreshToken]);
   const priorityCandidateIds = useMemo(() => new Set(priorityCandidates.map(({ item }) => item.id)), [priorityCandidates]);
-  const priorityRows = useMemo(() => hasHydratedStorage ? priorityCandidates.map(calculateCandidateRow) : [], [hasHydratedStorage, priorityCandidates, calculateCandidateRow]);
+  useEffect(() => {
+    if (!hasHydratedStorage || !candidatesReady) {
+      setPriorityRows([]);
+      setPriorityRowsReady(false);
+      return;
+    }
+    let isCancelled = false;
+    let cursor = 0;
+    let timer = 0;
+    const calculated: FinderRow[] = [];
+    setPriorityRows([]);
+    setPriorityRowsReady(false);
+    const processChunk = () => {
+      if (isCancelled) return;
+      const chunkStart = cursor;
+      const deadline = performance.now() + ROW_CALCULATION_SLICE_MS;
+      while (cursor < priorityCandidates.length && (cursor === chunkStart || performance.now() < deadline)) {
+        calculated.push(calculateCandidateRow(priorityCandidates[cursor]));
+        cursor += 1;
+      }
+      if (cursor < priorityCandidates.length) {
+        timer = window.setTimeout(processChunk, 0);
+      } else {
+        startTransition(() => {
+          setPriorityRows(calculated);
+          setPriorityRowsReady(true);
+        });
+      }
+    };
+    processChunk();
+    return () => {
+      isCancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [hasHydratedStorage, candidatesReady, priorityCandidates, calculateCandidateRow]);
   const backgroundCandidates = useMemo(() => candidates.filter(({ item }) => !priorityCandidateIds.has(item.id)), [candidates, priorityCandidateIds]);
   const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
   const calculateCandidateRowRef = useRef(calculateCandidateRow);
-  calculateCandidateRowRef.current = calculateCandidateRow;
+  useEffect(() => {
+    calculateCandidateRowRef.current = calculateCandidateRow;
+  }, [calculateCandidateRow]);
   useEffect(() => {
     if (!hasHydratedStorage || hasNarrowingFilter || backgroundCandidates.length === 0 || backgroundRecalcVersion === 0) {
       setBackgroundRows([]);
@@ -625,8 +780,12 @@ export default function ProfitFinder() {
     let timer = 0;
     const processChunk = () => {
       if (isCancelled) return;
-      const end = Math.min(cursor + 40, backgroundCandidates.length);
-      for (; cursor < end; cursor += 1) calculated.push(calculateCandidateRowRef.current(backgroundCandidates[cursor]));
+      const chunkStart = cursor;
+      const deadline = performance.now() + ROW_CALCULATION_SLICE_MS;
+      while (cursor < backgroundCandidates.length && (cursor === chunkStart || performance.now() < deadline)) {
+        calculated.push(calculateCandidateRowRef.current(backgroundCandidates[cursor]));
+        cursor += 1;
+      }
       if (cursor < backgroundCandidates.length) {
         timer = window.setTimeout(processChunk, 0);
       } else {
@@ -738,10 +897,12 @@ export default function ProfitFinder() {
 
   const topRow = visibleRows.find((row) => row.profitable) ?? null;
   const topRowRef = useRef(topRow);
-  topRowRef.current = topRow;
+  useEffect(() => {
+    topRowRef.current = topRow;
+  }, [topRow]);
   useEffect(() => {
     setDisplayedTopRow(topRowRef.current);
-  }, [bestCommitVersion, query, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, sellDestination, sortBy, sortDirection, limit, selectedReturnRate, premium, useFocus, quantity, materialCity, materialCityMode, materialOrder, specsSource, maxAgeDays]);
+  }, [topRow, bestCommitVersion, query, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, sellDestination, sortBy, sortDirection, limit, selectedReturnRate, premium, useFocus, quantity, materialCity, materialCityMode, materialOrder, specsSource, maxAgeDays]);
   const rowHeight = 58;
   const expandedDetailHeight = 92;
   const expandedRowIndex = expandedRowId ? visibleRows.findIndex((row) => row.candidate.item.id === expandedRowId) : -1;
@@ -819,7 +980,7 @@ export default function ProfitFinder() {
           {displayedTopRow ? <>
             <span className={styles.bestName}><strong>{displayedTopRow.candidate.treeName}</strong><small>T{displayedTopRow.candidate.tier}.{displayedTopRow.candidate.enchant} · {displayedTopRow.saleCity || '—'}</small></span>
             <span className={styles.bestProfit}><strong>{displayedTopRow.complete ? formatNumber(displayedTopRow.profit) : '—'}</strong><small>{displayedTopRow.market === 'royal' ? 'RY' : displayedTopRow.market === 'blackMarket' ? 'BM' : '—'} · {displayedTopRow.complete ? `${formatNumber(displayedTopRow.margin, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : (locale === 'es' ? 'Faltan precios' : 'Missing prices')}</small></span>
-          </> : <span className={styles.emptyTop}>{loadState.active
+          </> : <span className={styles.emptyTop}>{loadState.active || !candidatesReady || !priorityRowsReady
             ? (locale === 'es' ? 'Cargando cotizaciones…' : 'Loading quotes…')
             : (locale === 'es' ? 'Sin resultados rentables con precios completos y actuales.' : 'No profitable results with complete, current prices.')}</span>}
           <button className={styles.bestAction} aria-label={expandedBest ? (locale === 'es' ? 'Contraer Lo mejor ahora' : 'Collapse Best right now') : (locale === 'es' ? 'Expandir Lo mejor ahora' : 'Expand Best right now')} aria-expanded={expandedBest} onClick={() => setExpandedBest((value) => !value)}>
@@ -917,7 +1078,9 @@ export default function ProfitFinder() {
             setScrollTop(nextScrollTop);
           });
         }}>
-          {visibleRows.length === 0 ? <div className={styles.noRows}>{locale === 'es' ? 'No hay objetos para estos filtros.' : 'No items match these filters.'}</div> : <>
+          {visibleRows.length === 0 && (loadState.active || !candidatesReady || !priorityRowsReady) ? <div className={styles.skeletonRows} aria-label={locale === 'es' ? 'Cargando resultados' : 'Loading results'}>
+            {Array.from({ length: 7 }, (_, index) => <div className={styles.skeletonRow} key={index}><i /><i /><i /><i /></div>)}
+          </div> : visibleRows.length === 0 ? <div className={styles.noRows}>{locale === 'es' ? 'No hay objetos para estos filtros.' : 'No items match these filters.'}</div> : <>
             <div style={{ height: startIndex * rowHeight + (expandedRowIndex >= 0 && expandedRowIndex < startIndex ? expandedDetailHeight : 0) }} />
             {renderedRows.map((row) => <FinderTableRow
               key={row.candidate.item.id}

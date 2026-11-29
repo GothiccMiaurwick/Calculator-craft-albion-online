@@ -324,7 +324,7 @@ function getStarStyle(dx: number, dy: number, index: number): StarStyle {
     const d = found.data;
     clearPlannerItems();
     d.plannerItems.forEach((item: PlannerItem) => {
-      const { id: omitId, ...rest } = item;
+      const rest = Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'id')) as Omit<PlannerItem, 'id'>;
       addPlannerItem(rest);
     });
     setExtraCosts(d.extraCosts);

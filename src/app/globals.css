@@ -371,6 +371,17 @@ html.theme-sakura button.btn-sakura::after {
   html.theme-sakura button.btn-sakura::after { animation: none !important; transition: none !important; }
 }
 
+.appHydrationShell { min-height: 100vh; box-sizing: border-box; padding: 16px 20px 24px; background: var(--background, #fff4f7); color: var(--text, #492b36); }
+.appHydrationShell h1 { min-height: 24px; margin: 0 0 12px; font-size: 18px; line-height: 24px; }
+.appHydrationTable { overflow: hidden; border: 1px solid var(--border, rgba(170, 80, 110, .2)); border-radius: var(--radius, 4px); background: var(--surface, #fffafc); }
+.appHydrationHeader, .appHydrationRow { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(70px, .8fr)); align-items: center; gap: 12px; padding: 0 12px; }
+.appHydrationHeader { height: 34px; border-bottom: 1px solid var(--border, rgba(170, 80, 110, .2)); }
+.appHydrationRow { height: 58px; border-bottom: 1px solid var(--border, rgba(170, 80, 110, .12)); }
+.appHydrationRow:last-child { border-bottom: 0; }
+.appHydrationShell i { display: block; height: 9px; border-radius: 4px; background: var(--surface-2, rgba(180, 110, 135, .12)); }
+.appHydrationRow .appHydrationItem { width: min(62%, 190px); height: 28px; }
+@media (max-width: 640px) { .appHydrationShell { padding: 10px 8px; } .appHydrationHeader, .appHydrationRow { grid-template-columns: minmax(110px, 1.6fr) repeat(3, minmax(35px, .5fr)); gap: 6px; padding: 0 7px; } }
+
 button:focus-visible,
 a:focus-visible {
   outline: none;

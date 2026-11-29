@@ -17,8 +17,6 @@ const eslintConfig = defineConfig([
     "find_ids.js",
     "find_ids_round2.js",
     "validate_ids.js",
-    "src/components/fix.js",
-    "src/components/fix-planner.js",
   ]),
   {
     rules: {

@@ -9,12 +9,12 @@ import { calculateAverageSoldPerDay, fetchPrices, fetchHistoryPrices, fetchItemM
 import PriceAge from './PriceAge';
 import { calculateCrafting, calculateMarketCraftingComparison, isArtifactLikeMaterial, resolvePrice, getResourceField } from '@/lib/calcEngine';
 import { makeMarketPriceKey, type MarketDestination, type ScopedMarketQuote, type ScopedMarketQuotes } from '@/lib/marketPriceKeys';
-import { getAdjustedFocusCost, getExpectedSalePriceEstimate, getExpectedSalePriceFromQualities, type QualityPriceMap } from '@/lib/craftingSpecs';
+import { getExpectedSalePriceEstimate, getExpectedSalePriceFromQualities, type QualityPriceMap } from '@/lib/craftingSpecs';
 import { getFallbackRecipe, type FallbackMaterial } from '@/lib/fallbacks';
 import { getConfiguredReturnRate, HIDEOUT_POWERS, HIDEOUT_QUALITIES, type ReturnRateMode } from '@/lib/returnRates';
 import { GAME_CONSTANTS, getMarketplaceTaxRate } from '@/lib/gameConstants';
-import { getDisplayLocale, getItemName, getMaterialName, getServerName, getSubcategoryName, getTreeItemName, t } from '@/lib/i18n';
-import { Trophy, Filter, Target, Zap, ChevronDown, Wind, Search, X, RefreshCw, Plus, Check, Clock3, ArrowLeftRight } from 'lucide-react';
+import { getItemName, getMaterialName, getServerName, getSubcategoryName, getTreeItemName, t } from '@/lib/i18n';
+import { Trophy, Filter, Wind, Search, RefreshCw, Plus, Check, Clock3, ArrowLeftRight } from 'lucide-react';
 import styles from './Calculator.module.css';
 import clsx from 'clsx';
 import AddCraftModal from './AddCraftModal';
@@ -164,15 +164,7 @@ interface CandidatePriceSet {
   quotes: Record<string, CandidateMarketQuote>;
 }
 
-interface EfficiencyRow {
-  item: AlbionItem;
-  efficiency: number;
-  profitDelta: number;
-  isValid: boolean;
-}
-
 const DAILY_BONUSES = [0, 10, 20];
-const HISTORY_CITIES = ['Lymhurst', 'Fort Sterling', 'Martlock', 'Caerleon', 'Bridgewatch'];
 const BLACK_MARKET_LOCATION = 'Black Market';
 const MAX_MARKET_QUOTE_AGE_MS = 40 * 24 * 60 * 60 * 1000;
 const AUTO_PRICE_REFRESH_MS = 4 * 60 * 1000;
@@ -507,7 +499,7 @@ function MarketPriceEditor({ value, onChange, ariaLabel }: { value: number; onCh
  * Speculative Price ID Collector
  * Gathers the current item and its materials for a single parallel fetch.
  */
-const getInitialMarketIds = (itemId: string, tier: number, enchant: number) => {
+const getInitialMarketIds = (itemId: string) => {
   const fallbackMats = getFallbackRecipe(itemId);
   return Array.from(new Set([itemId, ...fallbackMats.map(m => m.id)]));
 };
@@ -526,7 +518,7 @@ export default function Calculator() {
     setCalculatorPreferences,
   } = useApp();
   const locale = calculatorPreferences.locale;
-  const localeCode = getDisplayLocale(locale);
+  const selectedItemId = selectedItem?.id;
   const [clockNow, setClockNow] = useState(0);
 
   useEffect(() => {
@@ -547,18 +539,16 @@ export default function Calculator() {
   const [hideoutFocus, setHideoutFocus] = useState(calculatorPreferences.hideoutFocus ?? false);
   const [dailyBonus, setDailyBonus] = useState(calculatorPreferences.dailyBonus ?? 0);
   const [useFocus, setUseFocus] = useState(calculatorPreferences.useFocus);
-  const [efficiencyRr, setEfficiencyRr] = useState(52.7);
 
   // 16ms ≈ 1 frame — main card feels instant, heavy bestCrafts memo still batched.
   const [debouncedReturnRate] = useDebounce(returnRate, 16);
-  const [debouncedEfficiencyRr] = useDebounce(efficiencyRr, 16);
 
   const { 
     itemOverrides, setItemOverrides,
     allManualSellPrices, setAllManualSellPrices,
     allMarketPrices, setAllMarketPrices,
     marketPriceMetadata, setMarketPriceMetadata,
-    allMarketQualityPrices, setAllMarketQualityPrices,
+    setAllMarketQualityPrices,
     marketQuotes, setMarketQuotes,
     setResources, setArtifactPrices,
   } = useApp();
@@ -871,8 +861,8 @@ export default function Calculator() {
       if (requestId === manualPriceRequestId.current) setPriceLoading(false);
     }
   }, [
-    selectedItem, currentMats, server, blackMarket, selectedMarketCity, locale, localeCode,
-    allManualSellPrices, getManualMarketPrice, selectedItem?.id, setAllManualSellPrices, setAllMarketPrices, setResources,
+    selectedItem, currentMats, server, blackMarket, selectedMarketCity, locale,
+    getManualMarketPrice, setAllMarketPrices, setResources,
     setMarketPriceMetadata, setArtifactPrices,
     setMarketQuotes,
     showPriceStatus,
@@ -902,13 +892,13 @@ export default function Calculator() {
   }, []);
 
   useEffect(() => {
-    if (!selectedItem) return;
-    const quote = getFetchedItemQuotes(selectedItem.id);
+    if (!selectedItemId) return;
+    const quote = getFetchedItemQuotes(selectedItemId);
     const selectedQuote = blackMarket
       ? quote?.blackMarket
       : (selectedMarketCity ? quote?.cityQuotes?.[selectedMarketCity] : quote?.royal);
     const activeCity = blackMarket ? BLACK_MARKET_LOCATION : (selectedMarketCity ?? quote?.royal?.city ?? '');
-    const manualPrice = getManualMarketPrice(selectedItem.id, blackMarket ? 'blackMarket' : 'royal', activeCity);
+    const manualPrice = getManualMarketPrice(selectedItemId, blackMarket ? 'blackMarket' : 'royal', activeCity);
     if (typeof manualPrice === 'number') {
       setSellPrice(manualPrice);
       return;
@@ -919,7 +909,7 @@ export default function Calculator() {
     }
     if (!selectedQuote) return;
     setSellPrice(selectedQuote.value);
-  }, [blackMarket, selectedItem, selectedMarketCity, getFetchedItemQuotes, getManualMarketPrice]);
+  }, [blackMarket, selectedItemId, selectedMarketCity, getFetchedItemQuotes, getManualMarketPrice]);
 
   useEffect(() => {
     setSelectedMarketCity(null);
@@ -952,10 +942,8 @@ export default function Calculator() {
 
   // SPECULATIVE HYDRATION: Populate fallback mats instantly when selection changes
   useEffect(() => {
-    if (selectedItem) {
-      setCurrentMats(getFallbackRecipe(selectedItem.id));
-    }
-  }, [selectedItem?.id]);
+    if (selectedItemId) setCurrentMats(getFallbackRecipe(selectedItemId));
+  }, [selectedItemId]);
 
   const fetchData = useCallback(async () => {
     if (!selectedItem || !selectedTreeItem || !activeSubcategory) return;
@@ -963,7 +951,7 @@ export default function Calculator() {
     setCandidatePricesLoading(true);
 
     try {
-      const initialIds = getInitialMarketIds(selectedItem.id, tier, enchant);
+      const initialIds = getInitialMarketIds(selectedItem.id);
       const candidateItems = activeSubcategory.items
         .map((treeItem) => treeItem.tiers[tier]?.[enchant])
         .filter((item): item is AlbionItem => Boolean(item));
@@ -1245,14 +1233,14 @@ export default function Calculator() {
   }, [selectedItem, specs, marketQuotes, server, blackMarket, selectedMarketCity, candidatePriceSet, activeCandidateKey]);
 
   useEffect(() => {
-    if (!selectedItem) return;
+    if (!selectedItemId) return;
 
-    const quote = getFetchedItemQuotes(selectedItem.id);
+    const quote = getFetchedItemQuotes(selectedItemId);
     const selectedQuote = blackMarket
       ? quote?.blackMarket
       : (selectedMarketCity ? quote?.cityQuotes?.[selectedMarketCity] : quote?.royal);
     const activeCity = blackMarket ? BLACK_MARKET_LOCATION : (selectedMarketCity ?? quote?.royal?.city ?? '');
-    const persisted = getManualMarketPrice(selectedItem.id, blackMarket ? 'blackMarket' : 'royal', activeCity);
+    const persisted = getManualMarketPrice(selectedItemId, blackMarket ? 'blackMarket' : 'royal', activeCity);
     if (typeof persisted === 'number') {
       setSellPrice(persisted);
       return;
@@ -1269,7 +1257,7 @@ export default function Calculator() {
 
     // Keep the API-derived expected sale price visible after selecting a craft.
     setSellPrice(effectiveMarketSellPrice);
-  }, [selectedItem?.id, getManualMarketPrice, effectiveMarketSellPrice, blackMarket, selectedMarketCity, getFetchedItemQuotes]);
+  }, [selectedItemId, getManualMarketPrice, effectiveMarketSellPrice, blackMarket, selectedMarketCity, getFetchedItemQuotes]);
 
   const results = useMemo(() => {
     if (!selectedItem || currentMats.length === 0) {
@@ -1306,39 +1294,7 @@ export default function Calculator() {
       returnValue:      calc.returnValue, 
       resultsTax:       calc.taxAmount 
     };
-  }, [selectedItem, currentMats, resources, artifactPrices, itemOverrides, sellPrice, returnRate, usePremium, blackMarket]);
-
-  const itemCosts = useMemo(() => {
-    const map: Record<string, number> = {};
-    if (!selectedTreeItem) return map;
-    for (const t of TIERS) {
-      for (const e of ENCHANTS) {
-        const item = selectedTreeItem.tiers[t]?.[e];
-        if (!item) continue;
-        const mats = getFallbackRecipe(item.id);
-        if (!mats || mats.length === 0) continue;
-        const overrides = itemOverrides[item.id] || {};
-        const calc = calculateCrafting({
-          materials: mats,
-          resources,
-          artifactPrices,
-          priceOverrides: overrides,
-          marketPrices: allMarketPrices,
-          salePrice: 0,
-          returnRate: Number(returnRate),
-          taxRate: Number(tax),
-        });
-        map[item.id] = calc.inversion;
-      }
-    }
-    return map;
-  }, [selectedTreeItem, resources, artifactPrices, itemOverrides, allMarketPrices, returnRate, tax]);
-
-  const checkProfitable = useCallback((salePrice: number, inversion: number) => {
-    const executionTax = getMarketplaceTaxRate(usePremium, blackMarket ? 'instant' : 'sellOrder');
-    const netRevenue = salePrice - salePrice * (executionTax / 100);
-    return netRevenue - inversion > 0;
-  }, [blackMarket, usePremium]);
+  }, [selectedItem, currentMats, resources, artifactPrices, itemOverrides, allMarketPrices, sellPrice, returnRate, usePremium, blackMarket]);
 
   const bestCrafts: BestCraftRow[] = useMemo(() => {
     if (!selectedItem || !selectedTreeItem || !activeSubcategory) return [];
@@ -1446,89 +1402,8 @@ export default function Calculator() {
         if (aComparable !== bComparable) return aComparable ? -1 : 1;
         return b.profit - a.profit || b.margin - a.margin;
       });
-  }, [selectedItem, selectedTreeItem, activeSubcategory, resources, artifactPrices, itemOverrides, debouncedReturnRate, tier, enchant, allMarketPrices, marketQuotes, server, blackMarket, selectedMarketCity, getManualMarketPrice, usePremium, tax, specs, candidatePriceSet, activeCandidateKey]);
+  }, [selectedItem, selectedTreeItem, activeSubcategory, resources, artifactPrices, itemOverrides, debouncedReturnRate, tier, enchant, allMarketPrices, marketQuotes, marketPriceMetadata, server, blackMarket, selectedMarketCity, getManualMarketPrice, usePremium, tax, specs, candidatePriceSet, activeCandidateKey]);
 
-  const efficiencyAnalysis = useMemo(() => {
-    if (!selectedItem) return [];
-
-    // DYNAMIC BASELINE UTILITIES
-    const getEff = (rr: number) => rr / (100 - rr);
-    const fromEff = (eff: number) => (eff / (1 + eff)) * 100;
-    
-    // Derived Pairing
-    let rrBase = debouncedEfficiencyRr;
-    let rrFocus = fromEff(getEff(debouncedEfficiencyRr) + 0.6); // Target: ~50% bonus efficiency
-    
-    if (useFocus) {
-      // If UI is in Focus Mode, the slider represents RR_focus
-      rrFocus = debouncedEfficiencyRr;
-      rrBase = fromEff(Math.max(0, getEff(debouncedEfficiencyRr) - 0.6));
-    }
-
-    return CATEGORIES
-      .flatMap(c => c.subcategories)
-      .find(s => s.id === selectedItem.subcategory)
-      ?.items.map(tree => tree.tiers[tier][enchant])
-      .map(item => {
-        const itemQuotes = buildStoredCandidateQuote(marketQuotes, server, item.id, blackMarket);
-        const itemMarket: MarketDestination = blackMarket ? 'blackMarket' : 'royal';
-        const itemCity = blackMarket ? BLACK_MARKET_LOCATION : (selectedMarketCity ?? itemQuotes.royalCity);
-        const itemPrice = getManualMarketPrice(item.id, itemMarket, itemCity)
-          ?? getExpectedSalePriceFromQualities(
-            item,
-            specs,
-            blackMarket ? itemQuotes.blackMarketQualityPrices : itemQuotes.royalQualityPrices,
-          );
-        if (itemPrice <= 0) return null;
-
-        const siblingMats = getFallbackRecipe(item.id);
-
-        const overrides = itemOverrides[item.id] || {};
-
-        // 1. Calculate Profit Without Focus
-        const rBase = calculateCrafting({
-          materials:  siblingMats,
-          resources,
-          artifactPrices,
-          priceOverrides: overrides,
-          marketPrices: allMarketPrices,
-          salePrice:  itemPrice,
-          returnRate: rrBase,
-          taxRate:    usePremium ? GAME_CONSTANTS.marketplace.premiumSaleTaxPct : GAME_CONSTANTS.marketplace.nonPremiumSaleTaxPct,
-          saleExecution: blackMarket ? 'instant' : 'sellOrder',
-          listingFeeRate: GAME_CONSTANTS.marketplace.listingSetupFeePct,
-        });
-
-        // 2. Calculate Profit With Focus
-        const rFocus = calculateCrafting({
-          materials:  siblingMats,
-          resources,
-          artifactPrices,
-          priceOverrides: overrides,
-          marketPrices: allMarketPrices,
-          salePrice:  itemPrice,
-          returnRate: rrFocus,
-          taxRate:    usePremium ? GAME_CONSTANTS.marketplace.premiumSaleTaxPct : GAME_CONSTANTS.marketplace.nonPremiumSaleTaxPct,
-          saleExecution: blackMarket ? 'instant' : 'sellOrder',
-          listingFeeRate: GAME_CONSTANTS.marketplace.listingSetupFeePct,
-        });
-
-        // 3. Efficiency Metrics
-        const addedValue = rFocus.gananciaNeta - rBase.gananciaNeta;
-        const focusCost = getAdjustedFocusCost(item, tier, enchant, specs);
-        const silverPerFocus = addedValue / focusCost;
-
-        return { 
-          item, 
-          efficiency: silverPerFocus, 
-          profitDelta: addedValue,
-          isValid: rFocus.inversion > 0
-        };
-      })
-      .filter((a): a is EfficiencyRow => a !== null && a.isValid)
-      // RANKING: Silver per Focus Desc
-      .sort((a, b) => b.efficiency - a.efficiency) || [];
-  }, [selectedItem, resources, artifactPrices, itemOverrides, debouncedEfficiencyRr, useFocus, tier, enchant, allMarketPrices, marketQuotes, server, blackMarket, selectedMarketCity, getManualMarketPrice, usePremium, specs]);
 
   const { investment, profit, margin } = results;
   const isProfitable = profit > 0;

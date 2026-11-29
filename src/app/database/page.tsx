@@ -12,7 +12,7 @@ import { getItemImageUrl, CITIES, SERVERS } from '@/lib/items';
 import { useApp } from '@/lib/AppContext';
 import type { MarketPriceMetadata, ResourceRow } from '@/lib/AppContext';
 import { ARTIFACT_BASE_DATA } from '@/lib/artifacts';
-import { getArtifactCategoryName, getArtifactNameByBaseId, getItemNameByBaseId, getJournalDisplayName, getJournalWorkerName, getResourceLabel, translateLooseUiLabel } from '@/lib/i18n';
+import { getArtifactNameByBaseId, getJournalDisplayName, getJournalWorkerName, getResourceLabel, translateLooseUiLabel } from '@/lib/i18n';
 import { fetchPrices } from '@/lib/api';
 import PriceAge from '@/components/PriceAge';
 import { formatNumber } from '@/lib/numberFormat';
@@ -161,64 +161,6 @@ function splitItemIds(ids: string[], maxPathLength = 2700) {
 
 function canonicalPriceId(id: string) {
   return id.toUpperCase().replace(/_LEVEL([1-4])(?=@\1$|$)/, '');
-}
-
-function normalizeSearchText(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
-
-function matchesLooseSearch(query: string, haystack: string) {
-  const normalizedQuery = normalizeSearchText(query);
-  const normalizedHaystack = normalizeSearchText(haystack);
-
-  if (!normalizedQuery) return true;
-  if (normalizedHaystack.includes(normalizedQuery)) return true;
-
-  const queryParts = normalizedQuery.split(/\s+/).filter(Boolean);
-  return queryParts.every((part) => normalizedHaystack.includes(part));
-}
-
-function getSearchScore(query: string, candidates: string[]) {
-  const normalizedQuery = normalizeSearchText(query);
-  if (!normalizedQuery) return 0;
-
-  let bestScore = Number.POSITIVE_INFINITY;
-
-  for (const candidate of candidates) {
-    const normalizedCandidate = normalizeSearchText(candidate);
-    if (!normalizedCandidate) continue;
-
-    if (normalizedCandidate === normalizedQuery) {
-      bestScore = Math.min(bestScore, 0);
-      continue;
-    }
-
-    if (normalizedCandidate.startsWith(normalizedQuery)) {
-      bestScore = Math.min(bestScore, 1);
-      continue;
-    }
-
-    if (normalizedCandidate.split(/\s+/).some((part) => part.startsWith(normalizedQuery))) {
-      bestScore = Math.min(bestScore, 2);
-      continue;
-    }
-
-    if (normalizedCandidate.includes(normalizedQuery)) {
-      bestScore = Math.min(bestScore, 3);
-      continue;
-    }
-
-    const queryParts = normalizedQuery.split(/\s+/).filter(Boolean);
-    if (queryParts.every((part) => normalizedCandidate.includes(part))) {
-      bestScore = Math.min(bestScore, 4);
-    }
-  }
-
-  return bestScore;
 }
 
 interface PriceInputProps {
