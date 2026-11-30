@@ -282,6 +282,23 @@ export default function ProfitFinder() {
   const [buyOrderQuotes, setBuyOrderQuotes] = useState<Record<string, { value: number; updatedAt: string }>>({});
   const [history, setHistory] = useState<Record<string, HistoryEntry[]>>({});
   const [loadState, setLoadState] = useState<LoadState>({ active: false, phase: 'prices', retrying: false, done: 0, total: 0, failures: 0, rateLimitFailures: 0, emptyQuoteCount: 0, hasCachedData: false, lastSuccessAt: null });
+  const pendingLoadUpdates = useRef<Array<(state: LoadState) => LoadState>>([]);
+  const loadStateTimer = useRef<number | null>(null);
+  const flushLoadState = useCallback(() => {
+    loadStateTimer.current = null;
+    const updates = pendingLoadUpdates.current.splice(0);
+    if (!updates.length) return;
+    setLoadState((state) => updates.reduce((current, update) => update(current), state));
+  }, []);
+  const updateLoadState = useCallback((update: (state: LoadState) => LoadState, immediate = false) => {
+    pendingLoadUpdates.current.push(update);
+    if (immediate) {
+      if (loadStateTimer.current !== null) window.clearTimeout(loadStateTimer.current);
+      flushLoadState();
+    } else if (loadStateTimer.current === null) {
+      loadStateTimer.current = window.setTimeout(flushLoadState, 275);
+    }
+  }, [flushLoadState]);
   const [backgroundRecalcVersion, setBackgroundRecalcVersion] = useState(0);
   const [refreshToken, setRefreshToken] = useState(0);
   const [query, setQuery] = useState('');
@@ -327,6 +344,26 @@ export default function ProfitFinder() {
   const [workerUiReady, setWorkerUiReady] = useState(false);
   const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
   const [historyCandidates, setHistoryCandidates] = useState<Array<{ itemId: string; city: string; quality: number }>>([]);
+  const pendingHistoryCandidates = useRef(new Map<string, { itemId: string; city: string; quality: number }>());
+  const historyCandidateTimer = useRef<number | null>(null);
+  const flushHistoryCandidates = useCallback(() => {
+    historyCandidateTimer.current = null;
+    const incoming = [...pendingHistoryCandidates.current.values()];
+    pendingHistoryCandidates.current.clear();
+    if (!incoming.length) return;
+    setHistoryCandidates((previous) => {
+      const keys = new Set(previous.map(({ itemId, city, quality }) => `${itemId}::${city}::${quality}`));
+      const next = [...previous];
+      for (const candidate of incoming) {
+        const key = `${candidate.itemId}::${candidate.city}::${candidate.quality}`;
+        if (!keys.has(key)) {
+          keys.add(key);
+          next.push(candidate);
+        }
+      }
+      return next;
+    });
+  }, []);
   const calculationWorker = useRef<Worker | null>(null);
   const workerJobs = useRef(new Map<string, WorkerJob>());
   const initializedWorker = useRef<Worker | null>(null);
@@ -347,18 +384,10 @@ export default function ProfitFinder() {
         return;
       }
       if (message.type === 'history-candidates') {
-        setHistoryCandidates((previous) => {
-          const keys = new Set(previous.map(({ itemId, city, quality }) => `${itemId}::${city}::${quality}`));
-          const next = [...previous];
-          for (const candidate of message.candidates) {
-            const key = `${candidate.itemId}::${candidate.city}::${candidate.quality}`;
-            if (!keys.has(key)) {
-              keys.add(key);
-              next.push(candidate);
-            }
-          }
-          return next;
-        });
+        for (const candidate of message.candidates) pendingHistoryCandidates.current.set(`${candidate.itemId}::${candidate.city}::${candidate.quality}`, candidate);
+        if (pendingHistoryCandidates.current.size && historyCandidateTimer.current === null) {
+          historyCandidateTimer.current = window.setTimeout(flushHistoryCandidates, 275);
+        }
         return;
       }
       if (message.type === 'view') {
@@ -405,10 +434,17 @@ export default function ProfitFinder() {
       workerContextSnapshot.current = null;
       jobs.clear();
     };
-  }, []);
+  }, [flushHistoryCandidates]);
 
   useEffect(() => () => {
     if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current);
+  }, []);
+
+  useEffect(() => () => {
+    if (loadStateTimer.current !== null) window.clearTimeout(loadStateTimer.current);
+    if (historyCandidateTimer.current !== null) window.clearTimeout(historyCandidateTimer.current);
+    pendingLoadUpdates.current = [];
+    pendingHistoryCandidates.current.clear();
   }, []);
 
   useEffect(() => {
@@ -536,12 +572,12 @@ export default function ProfitFinder() {
     for (const batch of [...chunk(priorityPriceIds, PRICE_BATCH_SIZE), ...chunk(backgroundPriceIds, PRICE_BATCH_SIZE)]) {
       priceJobs.push(async () => {
         const rows = await fetchPrices(batch, server, [...CITIES, BLACK_MARKET], () => {
-          if (!isCancelled) setLoadState((previous) => ({ ...previous, retrying: true }));
+          if (!isCancelled) updateLoadState((previous) => ({ ...previous, retrying: true }));
         });
         if (!rows.length && !isCancelled) {
-          setLoadState((previous) => ({ ...previous, emptyQuoteCount: previous.emptyQuoteCount + batch.length }));
+          updateLoadState((previous) => ({ ...previous, emptyQuoteCount: previous.emptyQuoteCount + batch.length }));
         }
-        if (rows.length) setLoadState((previous) => previous.hasCachedData ? previous : ({ ...previous, hasCachedData: true }));
+        if (rows.length) updateLoadState((previous) => previous.hasCachedData ? previous : ({ ...previous, hasCachedData: true }));
         try { await writeBrowserMarketSnapshot(server, rows, []); } catch { /* storage quota must not discard a successful network result */ }
         if (isCancelled) return;
         const received = convertPriceRows(rows, server);
@@ -560,7 +596,7 @@ export default function ProfitFinder() {
     }
     historyRequested.current.clear();
     setPricesReady(false);
-    setLoadState((previous) => ({ ...previous, active: true, phase: 'prices', retrying: false, done: 0, total: priceJobs.length, failures: 0, rateLimitFailures: 0, emptyQuoteCount: 0, hasCachedData: Object.values(marketQuotes).some((quote) => quote.server === server) }));
+    updateLoadState((previous) => ({ ...previous, active: true, phase: 'prices', retrying: false, done: 0, total: priceJobs.length, failures: 0, rateLimitFailures: 0, emptyQuoteCount: 0, hasCachedData: Object.values(marketQuotes).some((quote) => quote.server === server) }), true);
     void (async () => {
       let cacheSnapshotAt: number | null = null;
       const applyCachedSnapshot = (cached: Awaited<ReturnType<typeof readBrowserMarketSnapshot>>) => {
@@ -590,7 +626,7 @@ export default function ProfitFinder() {
         }
         const hasCachedData = cached.prices.length + cached.history.length > 0;
         if (hasCachedData) {
-          setLoadState((previous) => ({ ...previous, hasCachedData: true, lastSuccessAt: previous.lastSuccessAt ?? cached.cachedAt }));
+          updateLoadState((previous) => ({ ...previous, hasCachedData: true, lastSuccessAt: previous.lastSuccessAt ?? cached.cachedAt }));
         }
       };
       try {
@@ -621,7 +657,7 @@ export default function ProfitFinder() {
             if (!isCancelled) {
               completedJobs += 1;
               if (completedJobs % 4 === 0 || completedJobs === priceJobs.length) {
-                setLoadState((previous) => ({ ...previous, done: completedJobs, failures, rateLimitFailures }));
+                updateLoadState((previous) => ({ ...previous, done: completedJobs, failures, rateLimitFailures }));
               }
             }
           }
@@ -631,14 +667,14 @@ export default function ProfitFinder() {
       await Promise.all(Array.from({ length: PRICE_REQUEST_CONCURRENCY }, worker));
       if (isCancelled) return;
       commitPendingQuotes();
-      setLoadState((previous) => ({
+      updateLoadState((previous) => ({
         ...previous,
         active: false,
         retrying: false,
         failures,
         rateLimitFailures,
         lastSuccessAt: failures < priceJobs.length ? Date.now() : previous.lastSuccessAt ?? cacheSnapshotAt,
-      }));
+      }), true);
       setPricesReady(true);
       setBackgroundRecalcVersion((version) => version + 1);
     })();
@@ -935,7 +971,7 @@ export default function ProfitFinder() {
     if (!pricesReady) return;
     const pending = eligibleHistoryRequestsRef.current.filter((request) => !historyRequested.current.has(request.key));
     if (!pending.length) {
-      setLoadState((previous) => ({ ...previous, active: false, retrying: false }));
+      updateLoadState((previous) => ({ ...previous, active: false, retrying: false }), true);
       return;
     }
     const generationServer = server;
@@ -943,7 +979,7 @@ export default function ProfitFinder() {
     for (const request of pending) byCity.set(request.city, [...(byCity.get(request.city) ?? []), request.itemId]);
     const historyJobs = Array.from(byCity.entries()).flatMap(([city, ids]) => chunk(ids, HISTORY_BATCH_SIZE).map((batch) => ({ city, batch })));
     let isCancelled = false;
-    setLoadState((previous) => ({ ...previous, active: true, phase: 'history', retrying: false, done: 0, total: historyJobs.length, failures: 0, rateLimitFailures: 0 }));
+    updateLoadState((previous) => ({ ...previous, active: true, phase: 'history', retrying: false, done: 0, total: historyJobs.length, failures: 0, rateLimitFailures: 0 }), true);
     void (async () => {
       let cursor = 0;
       let failures = 0;
@@ -956,10 +992,10 @@ export default function ProfitFinder() {
           for (const id of job.batch) historyRequested.current.add(`${generationServer}::${job.city}::${id}::${typeof quality === 'number' ? quality : 1}::${soldWindowDays}`);
           try {
             const entries = await fetchHistoryPrices(job.batch, generationServer, [job.city], 24, soldWindowDays, () => {
-              if (!isCancelled) setLoadState((previous) => ({ ...previous, retrying: true }));
+              if (!isCancelled) updateLoadState((previous) => ({ ...previous, retrying: true }));
             });
             if (entries.length) {
-              setLoadState((previous) => ({ ...previous, hasCachedData: true }));
+              updateLoadState((previous) => ({ ...previous, hasCachedData: true }));
               try { await writeBrowserMarketSnapshot(generationServer, [], entries); } catch { /* keep successful network data when cache is unavailable */ }
               if (!isCancelled) {
                 setHistory((previous) => mergeHistory(previous, entries, generationServer));
@@ -974,13 +1010,13 @@ export default function ProfitFinder() {
             if (isCancelled) {
               for (const id of job.batch) historyRequested.current.delete(`${generationServer}::${job.city}::${id}::${typeof quality === 'number' ? quality : 1}::${soldWindowDays}`);
             }
-            if (!isCancelled) setLoadState((previous) => ({ ...previous, done: previous.done + 1, failures, rateLimitFailures }));
+            if (!isCancelled) updateLoadState((previous) => ({ ...previous, done: previous.done + 1, failures, rateLimitFailures }));
           }
           if (!isCancelled) await new Promise((resolve) => setTimeout(resolve, HISTORY_BATCH_DELAY_MS));
         }
       };
       await Promise.all(Array.from({ length: HISTORY_REQUEST_CONCURRENCY }, worker));
-      if (!isCancelled) setLoadState((previous) => ({ ...previous, active: false, retrying: false, failures, rateLimitFailures }));
+      if (!isCancelled) updateLoadState((previous) => ({ ...previous, active: false, retrying: false, failures, rateLimitFailures }), true);
     })();
     return () => { isCancelled = true; };
   }, [pricesReady, server, soldWindowDays, quality]);
