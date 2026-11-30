@@ -330,7 +330,7 @@ export function calculateFinderRowValues(
       : calculateAverageSoldPerDay(historyEntries, winningCity, typeof quality === 'number' ? quality : 1);
     const saleUpdatedAt = winningSale?.updatedAt ?? '';
     const quoteFreshness = withinAge(saleUpdatedAt, maxAgeDays, now) ? getPriceFreshness(saleUpdatedAt, now) : 'stale';
-    const priceWarning = winningSale && winner
+    const priceWarning = winningSale && winner && winningSale.price !== null
       ? getPriceWarning(item.id, winner, winningCity, winningSale.price, quality, context)
       : undefined;
     const materialUpdatedAt = materialTimestamps.sort((a, b) => (parseMarketTimestamp(a) ?? Infinity) - (parseMarketTimestamp(b) ?? Infinity))[0] ?? '';

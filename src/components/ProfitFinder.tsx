@@ -1129,7 +1129,9 @@ export default function ProfitFinder() {
         <div className={styles.listMeta}>
           <strong>{formatNumber(visibleRows.length)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
           <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables' : 'profitable'}</span>
-          <Info className={styles.profitDisclaimer} size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'} />
+          <span className={styles.profitDisclaimer} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'}>
+            <Info size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} />
+          </span>
           {loadState.emptyQuoteCount > 0 && <span className={styles.emptyQuoteNotice} role="status">{locale === 'es' ? `Sin cotizaciones recientes para ${formatNumber(loadState.emptyQuoteCount)} objetos` : `No recent quotes for ${formatNumber(loadState.emptyQuoteCount)} items`}</span>}
           <p>{formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {returnLocation === 'hideout' ? (locale === 'es' ? 'Escondite' : 'Hideout') : returnLocation === 'bonus' ? (locale === 'es' ? 'Ciudad con bonus' : 'City bonus') : materialCity} · {premium ? 'Premium' : (locale === 'es' ? 'Sin Premium' : 'No Premium')} · {useFocus ? (locale === 'es' ? 'Enfoque' : 'Focus') : (locale === 'es' ? 'Sin enfoque' : 'No focus')}</p>
           {loadState.total > 0 && <div className={styles.progressInline} aria-live="polite">
