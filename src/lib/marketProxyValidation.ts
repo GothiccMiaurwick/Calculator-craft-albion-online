@@ -1,6 +1,6 @@
 export const MAX_PROXY_IDS = 80;
 const MAX_ID_LENGTH = 96;
-const ITEM_ID_PATTERN = /^T[4-8]_[A-Z0-9]+(?:_[A-Z0-9]+)*(?:@[1-4])?$/;
+const ITEM_ID_PATTERN = /^T[1-8]_[A-Z0-9]+(?:_[A-Z0-9]+)*(?:@[1-4])?$/;
 
 export function validateMarketProxyParams(
   searchParams: URLSearchParams,
