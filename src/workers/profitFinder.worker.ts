@@ -4,48 +4,50 @@ import type { HistoryEntry } from '../lib/api';
 import type { ScopedMarketQuote } from '../lib/marketPriceKeys';
 import { makeMarketPriceKey, type MarketDestination } from '../lib/marketPriceKeys';
 import type { AlbionItem } from '../lib/items';
+import { getCraftingSpecBonus } from '../lib/craftingSpecs';
 
-type CandidateSeed = { item: AlbionItem; tier: number; enchant: number };
+type CandidateSeed = { item: AlbionItem; tier: number; enchant: number; categoryId: string; searchText: string };
 type ContextDataKey = 'allQuotes' | 'marketQuotes' | 'buyOrderQuotes' | 'history';
 type ContextDeltaPayload = { patch?: Partial<FinderCalculationContext>; records?: Partial<Record<ContextDataKey, Array<[string, unknown]>>>; removed?: Partial<Record<ContextDataKey, string[]>>; unavailableAdded?: string[]; unavailableRemoved?: string[] };
+type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
+type HistoryCandidate = { itemId: string; city: string; quality: number };
 type WorkerRequest =
   | { type: 'init'; context: FinderCalculationContext; candidates: CandidateSeed[] }
   | { type: 'context-delta'; patch: Partial<FinderCalculationContext> }
   | { type: 'data-delta'; quotes?: Array<[0 | 1, number, number, number, number, number, 0 | 1, number]>; quoteItemIds?: string[]; quoteCities?: string[]; quoteTimestamps?: string[]; quoteSources?: string[]; buyOrders?: Array<[string, string, number, number, string]>; history?: HistoryEntry[]; removedQuotes?: string[]; unavailableAdded?: string[]; unavailableRemoved?: string[] }
+  | { type: 'view'; view: ViewSettings }
   | { type: 'calculate'; jobId: string; itemIds: string[] }
   | { type: 'cancel'; jobId: string };
 type WorkerResponse =
   | { type: 'ready' }
-  | { type: 'rows'; jobId: string; rows: Array<{ itemId: string; values: FinderRowValues }> }
-  | { type: 'updates'; rows: Array<{ itemId: string; values: FinderRowValues }> }
+  | { type: 'view'; viewId: number; rows: Array<{ itemId: string; values: FinderRowValues }>; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: { itemId: string; values: FinderRowValues } | null }
+  | { type: 'history-candidates'; candidates: HistoryCandidate[] }
   | { type: 'done'; jobId: string }
   | { type: 'error'; jobId: string; message: string };
 type CalculationJob = { jobId: string; itemIds: string[]; cursor: number };
 
-const RESULT_BATCH_SIZE = 1000;
-const DIRTY_DEBOUNCE_MS = 500;
+const DIRTY_DEBOUNCE_MS = 275;
 const WORKER_SLICE_MS = 20;
+const ROW_HEIGHT = 58;
+const EXPANDED_DETAIL_HEIGHT = 92;
+const WINDOW_OVERSCAN = 6;
 
 let context: FinderCalculationContext | null = null;
 const candidates = new Map<string, CandidateSeed>();
 const candidateIdsByMaterial = new Map<string, Set<string>>();
+const rowValues = new Map<string, FinderRowValues>();
 const calculatedIds = new Set<string>();
 const cancelledJobs = new Set<string>();
 const queuedJobs: CalculationJob[] = [];
 const dirtyIds = new Set<string>();
+const historyCandidatesReported = new Set<string>();
 let activeJob: CalculationJob | null = null;
 let dirtyTimer: ReturnType<typeof setTimeout> | undefined;
+let viewTimer: ReturnType<typeof setTimeout> | undefined;
+let currentView: ViewSettings | null = null;
 
 function post(message: WorkerResponse) {
   self.postMessage(message);
-}
-
-function postRows(type: 'rows' | 'updates', jobId: string | undefined, rows: Array<{ itemId: string; values: FinderRowValues }>) {
-  for (let index = 0; index < rows.length; index += RESULT_BATCH_SIZE) {
-    const batch = rows.slice(index, index + RESULT_BATCH_SIZE);
-    if (type === 'rows' && jobId) post({ type, jobId, rows: batch });
-    else if (type === 'updates') post({ type, rows: batch });
-  }
 }
 
 function addDirtyForItem(itemId: string) {
@@ -80,11 +82,16 @@ function scheduleDirtyRows() {
         const itemId = itemIds[cursor++];
         const candidate = candidates.get(itemId);
         if (!candidate) continue;
-        rows.push({ itemId, values: calculateFinderRowValues(candidate, context!) });
+        const values = calculateFinderRowValues(candidate, context!);
+        rowValues.set(itemId, values);
+        rows.push({ itemId, values });
       }
-      if (rows.length) postRows('updates', undefined, rows);
+      reportHistoryCandidates(rows);
       if (cursor < itemIds.length) setTimeout(runSlice, 0);
-      else if (dirtyIds.size) scheduleDirtyRows();
+      else {
+        scheduleView();
+        if (dirtyIds.size) scheduleDirtyRows();
+      }
     };
     runSlice();
   }, DIRTY_DEBOUNCE_MS);
@@ -120,10 +127,13 @@ function runJobSlice(job: CalculationJob) {
       const itemId = job.itemIds[job.cursor++];
       const candidate = candidates.get(itemId);
       if (!candidate) continue;
-      rows.push({ itemId, values: calculateFinderRowValues(candidate, context!) });
+      const values = calculateFinderRowValues(candidate, context!);
+      rowValues.set(itemId, values);
+      rows.push({ itemId, values });
       calculatedIds.add(itemId);
     }
-    if (rows.length) postRows('rows', job.jobId, rows);
+    reportHistoryCandidates(rows);
+    if (rows.length) scheduleView();
     if (job.cursor < job.itemIds.length) {
       setTimeout(() => runJobSlice(job), 0);
       return;
@@ -142,8 +152,11 @@ function initialize(request: Extract<WorkerRequest, { type: 'init' }>) {
   context = request.context;
   candidates.clear();
   candidateIdsByMaterial.clear();
+  rowValues.clear();
   calculatedIds.clear();
   dirtyIds.clear();
+  historyCandidatesReported.clear();
+  currentView = null;
   for (const candidate of request.candidates) {
     const itemId = candidate.item.id;
     candidates.set(itemId, candidate);
@@ -253,6 +266,89 @@ function mergeHistoryEntry(existing: HistoryEntry[], entry: HistoryEntry): Histo
   return [{ ...entry, data: [...points.values()].sort((left, right) => left.timestamp.localeCompare(right.timestamp)) }];
 }
 
+function reportHistoryCandidates(rows: Array<{ itemId: string; values: FinderRowValues }>) {
+  if (!context) return;
+  const quality = typeof context.quality === 'number' ? context.quality : 1;
+  const needed: HistoryCandidate[] = [];
+  for (const { itemId, values } of rows) {
+    if (!values.complete || values.salePrice === null || values.salePrice <= 0 || values.profit <= 0 || !values.market || !values.saleCity) continue;
+    const key = `${context.server}::${itemId}::${values.saleCity}::${quality}`;
+    if (context.history[key]?.length || historyCandidatesReported.has(key)) continue;
+    historyCandidatesReported.add(key);
+    needed.push({ itemId, city: values.saleCity, quality });
+  }
+  if (needed.length) post({ type: 'history-candidates', candidates: needed });
+}
+
+function normalizeSearch(value: string) {
+  return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function renderView(view: ViewSettings) {
+  if (!context) return;
+  const query = normalizeSearch(view.query);
+  const filtered: Array<{ itemId: string; values: FinderRowValues }> = [];
+  let profitableCount = 0;
+  for (const [itemId, values] of rowValues) {
+    const candidate = candidates.get(itemId);
+    if (!candidate) continue;
+    if (values.profitable) profitableCount += 1;
+    if (query && !candidate.searchText.includes(query)) continue;
+    if (view.category !== 'all' && candidate.categoryId !== view.category) continue;
+    if (view.tier !== null && candidate.tier !== view.tier) continue;
+    if (view.enchant !== null && candidate.enchant !== view.enchant) continue;
+    if (view.specializedOnly && getCraftingSpecBonus(candidate.item, context.activeSpecs).directItemLevel <= 0) continue;
+    if (values.soldPerDay !== null && values.soldPerDay < view.minimumSold) continue;
+    if (view.sellDestination === 'royal' && values.market !== 'royal') continue;
+    if (view.sellDestination === 'blackMarket' && values.market !== 'blackMarket') continue;
+    filtered.push({ itemId, values });
+  }
+
+  filtered.sort((left, right) => {
+    const a = left.values;
+    const b = right.values;
+    let comparison = 0;
+    if (view.sortBy === 'margin') comparison = a.margin - b.margin;
+    else if (view.sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
+    else if (view.sortBy === 'materials') comparison = a.materialCost - b.materialCost;
+    else if (view.sortBy === 'sale') comparison = (a.salePrice ?? -1) - (b.salePrice ?? -1);
+    else if (view.sortBy === 'focus') comparison = a.focusCost - b.focusCost;
+    else if (view.sortBy === 'market') comparison = String(a.market ?? '').localeCompare(String(b.market ?? ''));
+    else comparison = a.profit - b.profit;
+    return (view.sortDirection === 'desc' ? -comparison : comparison) || b.profit - a.profit;
+  });
+
+  const limited = view.limit === 0 ? filtered : filtered.slice(0, view.limit);
+  const topRow = limited.find(({ values }) => values.profitable) ?? null;
+  const expandedRowIndex = view.expandedRowId ? limited.findIndex(({ itemId }) => itemId === view.expandedRowId) : -1;
+  const logicalScrollTop = expandedRowIndex >= 0 && view.scrollTop > expandedRowIndex * ROW_HEIGHT
+    ? view.scrollTop - EXPANDED_DETAIL_HEIGHT
+    : view.scrollTop;
+  const visibleCount = Math.max(8, Math.ceil(view.viewportHeight / ROW_HEIGHT) + WINDOW_OVERSCAN * 2);
+  const startIndex = Math.min(
+    Math.max(0, Math.floor(logicalScrollTop / ROW_HEIGHT) - WINDOW_OVERSCAN),
+    Math.max(0, limited.length - visibleCount),
+  );
+  post({
+    type: 'view',
+    viewId: view.viewId,
+    rows: limited.slice(startIndex, startIndex + visibleCount),
+    rowCount: limited.length,
+    profitableCount,
+    startIndex,
+    expandedRowIndex,
+    topRow,
+  });
+}
+
+function scheduleView(delay = DIRTY_DEBOUNCE_MS) {
+  if (viewTimer !== undefined) clearTimeout(viewTimer);
+  viewTimer = setTimeout(() => {
+    viewTimer = undefined;
+    if (currentView) renderView(currentView);
+  }, delay);
+}
+
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   if (request.type === 'init') {
@@ -265,6 +361,13 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   }
   if (request.type === 'data-delta') {
     applyDataDelta(request);
+    return;
+  }
+  if (request.type === 'view') {
+    currentView = request.view;
+    if (viewTimer !== undefined) clearTimeout(viewTimer);
+    viewTimer = undefined;
+    renderView(request.view);
     return;
   }
   if (request.type === 'cancel') {

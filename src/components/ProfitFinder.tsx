@@ -40,8 +40,9 @@ type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'm
 type SortDirection = 'asc' | 'desc';
 type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; emptyQuoteCount: number; hasCachedData: boolean; lastSuccessAt: number | null };
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
-type WorkerMessage = { type: 'ready' } | { type: 'rows'; jobId: string; rows: WorkerRowMessage[] } | { type: 'updates'; rows: WorkerRowMessage[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
-type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onRows: (rows: FinderRow[]) => void; onDone: () => void; onError: () => void };
+type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: Array<{ itemId: string; city: string; quality: number }> } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
+type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onDone: () => void; onError: () => void };
+type WorkerViewState = { ready: boolean; rows: FinderRow[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: FinderRow | null };
 
 function mergeFinderRows(previous: FinderRow[], changed: FinderRow[]) {
   if (!previous.length || !changed.length) return previous;
@@ -281,9 +282,7 @@ export default function ProfitFinder() {
   const [buyOrderQuotes, setBuyOrderQuotes] = useState<Record<string, { value: number; updatedAt: string }>>({});
   const [history, setHistory] = useState<Record<string, HistoryEntry[]>>({});
   const [loadState, setLoadState] = useState<LoadState>({ active: false, phase: 'prices', retrying: false, done: 0, total: 0, failures: 0, rateLimitFailures: 0, emptyQuoteCount: 0, hasCachedData: false, lastSuccessAt: null });
-  const [bestCommitVersion, setBestCommitVersion] = useState(0);
   const [backgroundRecalcVersion, setBackgroundRecalcVersion] = useState(0);
-  const [displayedTopRow, setDisplayedTopRow] = useState<FinderRow | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -325,60 +324,73 @@ export default function ProfitFinder() {
   const [priorityRows, setPriorityRows] = useState<FinderRow[]>([]);
   const [priorityRowsReady, setPriorityRowsReady] = useState(false);
   const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
+  const [workerUiReady, setWorkerUiReady] = useState(false);
+  const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
+  const [historyCandidates, setHistoryCandidates] = useState<Array<{ itemId: string; city: string; quality: number }>>([]);
   const calculationWorker = useRef<Worker | null>(null);
   const workerJobs = useRef(new Map<string, WorkerJob>());
   const initializedWorker = useRef<Worker | null>(null);
   const workerContextSnapshot = useRef<FinderCalculationContext | null>(null);
   const candidateByIdRef = useRef(new Map<string, FinderCandidate>());
   const nextWorkerJobId = useRef(0);
-  const pendingWorkerUpdates = useRef(new Map<string, FinderRow>());
-  const pendingWorkerUpdateTimer = useRef<number | null>(null);
+  const latestWorkerViewId = useRef(0);
 
   useEffect(() => {
     if (typeof Worker === 'undefined') return;
     const worker = new Worker(new URL('../workers/profitFinder.worker.ts', import.meta.url), { type: 'module' });
     const jobs = workerJobs.current;
-    const pendingUpdates = pendingWorkerUpdates.current;
     calculationWorker.current = worker;
-    const flushWorkerUpdates = () => {
-      pendingWorkerUpdateTimer.current = null;
-      if (pendingUpdates.size === 0) return;
-      const rows = [...pendingUpdates.values()];
-      pendingUpdates.clear();
-      startTransition(() => {
-        setPriorityRows((previous) => mergeFinderRows(previous, rows));
-        setBackgroundRows((previous) => mergeFinderRows(previous, rows));
-      });
-      setBestCommitVersion((version) => version + 1);
-    };
     worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
       const message = event.data;
-      if (message.type === 'ready') return;
-      if (message.type === 'updates') {
-        for (const { itemId, values } of message.rows) {
+      if (message.type === 'ready') {
+        setWorkerUiReady(true);
+        return;
+      }
+      if (message.type === 'history-candidates') {
+        setHistoryCandidates((previous) => {
+          const keys = new Set(previous.map(({ itemId, city, quality }) => `${itemId}::${city}::${quality}`));
+          const next = [...previous];
+          for (const candidate of message.candidates) {
+            const key = `${candidate.itemId}::${candidate.city}::${candidate.quality}`;
+            if (!keys.has(key)) {
+              keys.add(key);
+              next.push(candidate);
+            }
+          }
+          return next;
+        });
+        return;
+      }
+      if (message.type === 'view') {
+        if (message.viewId < latestWorkerViewId.current) return;
+        const restoreRow = ({ itemId, values }: WorkerRowMessage) => {
           const candidate = candidateByIdRef.current.get(itemId);
-          if (candidate) pendingUpdates.set(itemId, { candidate, ...values });
-        }
-        if (pendingUpdates.size && pendingWorkerUpdateTimer.current === null) {
-          pendingWorkerUpdateTimer.current = window.setTimeout(flushWorkerUpdates, 500);
-        }
+          return candidate ? { candidate, ...values } : null;
+        };
+        const topRow = message.topRow ? restoreRow(message.topRow) : null;
+        setWorkerView({
+          ready: true,
+          rows: message.rows.flatMap((row) => {
+            const restored = restoreRow(row);
+            return restored ? [restored] : [];
+          }),
+          rowCount: message.rowCount,
+          profitableCount: message.profitableCount,
+          startIndex: message.startIndex,
+          expandedRowIndex: message.expandedRowIndex,
+          topRow,
+        });
         return;
       }
       const job = jobs.get(message.jobId);
       if (!job) return;
-      if (message.type === 'rows') {
-        const rows = message.rows.flatMap(({ itemId, values }) => {
-          const candidate = job.candidateById.get(itemId);
-          return candidate ? [{ candidate, ...values }] : [];
-        });
-        job.onRows(rows);
-      } else {
-        jobs.delete(message.jobId);
-        if (message.type === 'done') job.onDone();
-        else job.onError();
-      }
+      jobs.delete(message.jobId);
+      if (message.type === 'done') job.onDone();
+      else job.onError();
     };
     worker.onerror = (event) => {
+      setWorkerUiReady(false);
+      initializedWorker.current = null;
       for (const [jobId, job] of jobs) {
         worker.postMessage({ type: 'cancel', jobId });
         jobs.delete(jobId);
@@ -391,9 +403,6 @@ export default function ProfitFinder() {
       calculationWorker.current = null;
       initializedWorker.current = null;
       workerContextSnapshot.current = null;
-      if (pendingWorkerUpdateTimer.current !== null) window.clearTimeout(pendingWorkerUpdateTimer.current);
-      pendingWorkerUpdateTimer.current = null;
-      pendingUpdates.clear();
       jobs.clear();
     };
   }, []);
@@ -522,7 +531,6 @@ export default function ProfitFinder() {
           return { ...next, ...quoteBatch };
         });
         if (Object.keys(buyOrderBatch).length) setBuyOrderQuotes((previous) => ({ ...previous, ...buyOrderBatch }));
-        setBestCommitVersion((version) => version + 1);
       }
     };
     for (const batch of [...chunk(priorityPriceIds, PRICE_BATCH_SIZE), ...chunk(backgroundPriceIds, PRICE_BATCH_SIZE)]) {
@@ -583,7 +591,6 @@ export default function ProfitFinder() {
         const hasCachedData = cached.prices.length + cached.history.length > 0;
         if (hasCachedData) {
           setLoadState((previous) => ({ ...previous, hasCachedData: true, lastSuccessAt: previous.lastSuccessAt ?? cached.cachedAt }));
-          setBestCommitVersion((version) => version + 1);
         }
       };
       try {
@@ -664,7 +671,7 @@ export default function ProfitFinder() {
     worker.postMessage({
       type: 'init',
       context: calculationContext,
-      candidates: candidates.map(({ item, tier, enchant }) => ({ item, tier, enchant })),
+      candidates: candidates.map(({ item, tier, enchant, categoryId, searchText }) => ({ item, tier, enchant, categoryId, searchText })),
     });
     initializedWorker.current = worker;
     workerContextSnapshot.current = calculationContext;
@@ -697,6 +704,30 @@ export default function ProfitFinder() {
   const priorityQuery = filterQuery;
   const hasNarrowingFilter = Boolean(filterQuery) || categoryFilter !== 'all' || tierFilter !== 'all' || enchantFilter !== 'all';
   const hasPriorityFilter = Boolean(priorityQuery) || categoryFilter !== 'all' || tierFilter !== 'all' || enchantFilter !== 'all';
+  useEffect(() => {
+    const worker = calculationWorker.current;
+    if (!workerUiReady || !candidatesReady || !worker || initializedWorker.current !== worker) return;
+    const viewId = ++latestWorkerViewId.current;
+    worker.postMessage({
+      type: 'view',
+      view: {
+        viewId,
+        query: deferredQuery,
+        category: categoryFilter,
+        tier: tierFilter === 'all' ? null : Number(tierFilter),
+        enchant: enchantFilter === 'all' ? null : Number(enchantFilter),
+        specializedOnly,
+        minimumSold,
+        sellDestination,
+        sortBy,
+        sortDirection,
+        limit,
+        scrollTop,
+        viewportHeight,
+        expandedRowId,
+      },
+    });
+  }, [workerUiReady, candidatesReady, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, sellDestination, sortBy, sortDirection, limit, scrollTop, viewportHeight, expandedRowId]);
   const priorityCandidates = useMemo(() => {
     if (tierFilter !== 'all' || enchantFilter !== 'all' || categoryFilter !== 'all' || priorityQuery) {
       const filtered = candidates.filter((candidate) => (
@@ -788,6 +819,10 @@ export default function ProfitFinder() {
     setPriorityRowsReady(false);
     const commit = () => {
       if (isCancelled) return;
+      if (calculationWorker.current && initializedWorker.current === calculationWorker.current) {
+        setPriorityRowsReady(true);
+        return;
+      }
       startTransition(() => {
         setPriorityRows(calculated);
         setPriorityRowsReady(true);
@@ -813,7 +848,6 @@ export default function ProfitFinder() {
       activeWorkerJobs.set(jobId, {
         candidates: priorityCandidates,
         candidateById: new Map(priorityCandidates.map((candidate) => [candidate.item.id, candidate])),
-        onRows: (rows) => { if (!isCancelled) calculated.push(...rows); },
         onDone: commit,
         onError: () => { calculated.length = 0; cursor = 0; processChunk(); },
       });
@@ -843,8 +877,8 @@ export default function ProfitFinder() {
     let timer = 0;
     const commit = () => {
       if (isCancelled) return;
+      if (calculationWorker.current && initializedWorker.current === calculationWorker.current) return;
       startTransition(() => setBackgroundRows(calculated));
-      setBestCommitVersion((version) => version + 1);
     };
     const processChunk = () => {
       if (isCancelled) return;
@@ -866,7 +900,6 @@ export default function ProfitFinder() {
       activeWorkerJobs.set(jobId, {
         candidates: backgroundCandidates,
         candidateById: new Map(backgroundCandidates.map((candidate) => [candidate.item.id, candidate])),
-        onRows: (rows) => { if (!isCancelled) calculated.push(...rows); },
         onDone: commit,
         onError: () => { calculated.length = 0; cursor = 0; processChunk(); },
       });
@@ -883,20 +916,17 @@ export default function ProfitFinder() {
       }
     };
   }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContextVersion]);
-  const rows = useMemo(() => hasNarrowingFilter ? priorityRows : [...priorityRows, ...backgroundRows], [hasNarrowingFilter, priorityRows, backgroundRows]);
+  const fallbackRows = useMemo(() => hasNarrowingFilter ? priorityRows : [...priorityRows, ...backgroundRows], [hasNarrowingFilter, priorityRows, backgroundRows]);
 
   // Request history before the Sold/day gate: it is required to determine whether a positive candidate is rentable.
-  const eligibleHistoryRequests = useMemo(() => rows
-    .filter((row) => row.complete && row.salePrice !== null && row.salePrice > 0 && row.profit > 0 && row.market && row.saleCity)
-    .map((row) => ({
-      itemId: row.candidate.item.id,
-      city: row.saleCity,
-      quality: typeof quality === 'number' ? quality : 1,
-      key: `${server}::${row.saleCity}::${row.candidate.item.id}::${typeof quality === 'number' ? quality : 1}::${soldWindowDays}`,
+  const eligibleHistoryRequests = useMemo(() => historyCandidates
+    .map((candidate) => ({
+      ...candidate,
+      key: `${server}::${candidate.city}::${candidate.itemId}::${candidate.quality}::${soldWindowDays}`,
     }))
     .filter((request) => !(history[`${server}::${request.itemId}::${request.city}::${request.quality}`]?.length))
     .filter((request, index, list) => list.findIndex((entry) => entry.key === request.key) === index),
-  [rows, history, server, quality, soldWindowDays]);
+  [historyCandidates, history, server, soldWindowDays]);
   useEffect(() => {
     eligibleHistoryRequestsRef.current = eligibleHistoryRequests;
   }, [eligibleHistoryRequests]);
@@ -955,10 +985,10 @@ export default function ProfitFinder() {
     return () => { isCancelled = true; };
   }, [pricesReady, server, soldWindowDays, quality]);
 
-  const deferredRows = useDeferredValue(rows);
-  const visibleRows = useMemo(() => {
+  const deferredFallbackRows = useDeferredValue(fallbackRows);
+  const fallbackVisibleRows = useMemo(() => {
     const normalizedQuery = searchNormalize(deferredQuery);
-    const filtered = deferredRows.filter((row) => {
+    const filtered = deferredFallbackRows.filter((row) => {
       if (normalizedQuery && !row.candidate.searchText.includes(normalizedQuery)) return false;
       if (categoryFilter !== 'all' && row.candidate.categoryId !== categoryFilter) return false;
       if (tierFilter !== 'all' && row.candidate.tier !== Number(tierFilter)) return false;
@@ -981,27 +1011,25 @@ export default function ProfitFinder() {
       return (sortDirection === 'desc' ? -comparison : comparison) || b.profit - a.profit;
     });
     return limit === 0 ? filtered : filtered.slice(0, limit);
-  }, [deferredRows, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, specs, minimumSold, sellDestination, sortBy, sortDirection, limit]);
+  }, [deferredFallbackRows, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, specs, minimumSold, sellDestination, sortBy, sortDirection, limit]);
 
-  const topRow = visibleRows.find((row) => row.profitable) ?? null;
-  const topRowRef = useRef(topRow);
-  useEffect(() => {
-    topRowRef.current = topRow;
-  }, [topRow]);
-  useEffect(() => {
-    setDisplayedTopRow(topRowRef.current);
-  }, [topRow, bestCommitVersion, query, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, sellDestination, sortBy, sortDirection, limit, selectedReturnRate, premium, useFocus, quantity, materialCity, materialCityMode, materialOrder, specsSource, maxAgeDays]);
+  const visibleRows = workerUiReady ? workerView.rows : fallbackVisibleRows;
+  const totalRows = workerUiReady ? workerView.rowCount : fallbackVisibleRows.length;
+  const fallbackProfitableCount = useMemo(() => fallbackRows.filter((row) => row.profitable).length, [fallbackRows]);
+  const profitableCount = workerUiReady ? workerView.profitableCount : fallbackProfitableCount;
+  const displayedTopRow = workerUiReady ? workerView.topRow : visibleRows.find((row) => row.profitable) ?? null;
   const rowHeight = 58;
   const expandedDetailHeight = 92;
-  const expandedRowIndex = expandedRowId ? visibleRows.findIndex((row) => row.candidate.item.id === expandedRowId) : -1;
+  const fallbackExpandedRowIndex = expandedRowId ? fallbackVisibleRows.findIndex((row) => row.candidate.item.id === expandedRowId) : -1;
+  const expandedRowIndex = workerUiReady ? workerView.expandedRowIndex : fallbackExpandedRowIndex;
   const logicalScrollTop = expandedRowIndex >= 0 && scrollTop > expandedRowIndex * rowHeight
     ? scrollTop - expandedDetailHeight
     : scrollTop;
   const visibleCount = Math.max(8, Math.ceil(viewportHeight / rowHeight) + 6);
-  const startIndex = Math.min(Math.max(0, Math.floor(logicalScrollTop / rowHeight) - 3), Math.max(0, visibleRows.length - visibleCount));
-  const renderedRows = visibleRows.slice(startIndex, startIndex + visibleCount);
+  const fallbackStartIndex = Math.min(Math.max(0, Math.floor(logicalScrollTop / rowHeight) - 3), Math.max(0, fallbackVisibleRows.length - visibleCount));
+  const startIndex = workerUiReady ? workerView.startIndex : fallbackStartIndex;
+  const renderedRows = workerUiReady ? visibleRows : visibleRows.slice(startIndex, startIndex + visibleCount);
   const progressPct = loadState.total > 0 ? Math.round((loadState.done / loadState.total) * 100) : 0;
-  const profitableCount = useMemo(() => rows.filter((row) => row.profitable).length, [rows]);
   const errorText = locale === 'es' ? 'Algunos lotes fallaron; conservamos los precios que sí llegaron.' : 'Some batches failed; prices already received are kept.';
   const retryText = locale === 'es' ? 'Límite de consultas alcanzado, reintentando...' : 'Query limit reached, retrying...';
 
@@ -1127,7 +1155,7 @@ export default function ProfitFinder() {
         </div>
 
         <div className={styles.listMeta}>
-          <strong>{formatNumber(visibleRows.length)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
+          <strong>{formatNumber(totalRows)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
           <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables' : 'profitable'}</span>
           <span className={styles.profitDisclaimer} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'}>
             <Info size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} />
@@ -1176,7 +1204,7 @@ export default function ProfitFinder() {
             setScrollTop(nextScrollTop);
           });
         }}>
-          {visibleRows.length === 0 && (loadState.active || !candidatesReady || !priorityRowsReady) ? <div className={styles.skeletonRows} aria-label={locale === 'es' ? 'Cargando resultados' : 'Loading results'}>
+          {visibleRows.length === 0 && (loadState.active || !candidatesReady || !priorityRowsReady || (workerUiReady && !workerView.ready)) ? <div className={styles.skeletonRows} aria-label={locale === 'es' ? 'Cargando resultados' : 'Loading results'}>
             {Array.from({ length: 7 }, (_, index) => <div className={styles.skeletonRow} key={index}><i /><i /><i /><i /></div>)}
           </div> : visibleRows.length === 0 ? <div className={styles.noRows}>{locale === 'es' ? 'No hay objetos para estos filtros.' : 'No items match these filters.'}</div> : <>
             <div style={{ height: startIndex * rowHeight + (expandedRowIndex >= 0 && expandedRowIndex < startIndex ? expandedDetailHeight : 0) }} />
@@ -1190,7 +1218,7 @@ export default function ProfitFinder() {
               onToggle={toggleExpandedRow}
               onOpenCalculator={handleOpenCalculator}
             />)}
-            <div style={{ height: Math.max(0, (visibleRows.length - startIndex - renderedRows.length) * rowHeight + (expandedRowIndex >= startIndex + renderedRows.length ? expandedDetailHeight : 0)) }} />
+            <div style={{ height: Math.max(0, (totalRows - startIndex - renderedRows.length) * rowHeight + (expandedRowIndex >= startIndex + renderedRows.length ? expandedDetailHeight : 0)) }} />
           </>}
         </div>
       </section>
