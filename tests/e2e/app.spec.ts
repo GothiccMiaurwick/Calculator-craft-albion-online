@@ -61,17 +61,50 @@ async function openBearPaws(page: Page) {
 
 async function instrumentFinderWorker(page: Page) {
   await page.addInitScript(() => {
-    const scope = window as Window & { __profitFinderWorkerStarts?: number; __profitFinderWorkerRows?: number; __profitFinderWorkerJobsDone?: number };
+    const scope = window as Window & {
+      __profitFinderWorkerStarts?: number;
+      __profitFinderWorkerRows?: number;
+      __profitFinderWorkerJobsDone?: number;
+      __profitFinderWorkerUpdates?: number;
+      __profitFinderWorkerMessages?: Array<{ type: string; bytes: number; detail?: string }>;
+    };
     scope.__profitFinderWorkerStarts = 0;
     scope.__profitFinderWorkerRows = 0;
     scope.__profitFinderWorkerJobsDone = 0;
+    scope.__profitFinderWorkerUpdates = 0;
+    scope.__profitFinderWorkerMessages = [];
+    const estimateBytes = (value: unknown): number => {
+      if (value === null || value === undefined) return 4;
+      if (typeof value === 'string') return value.length * 2;
+      if (typeof value === 'number') return 8;
+      if (typeof value === 'boolean') return 1;
+      if (Array.isArray(value)) return value.reduce((total, entry) => total + estimateBytes(entry), 0);
+      if (value instanceof Set) return [...value].reduce((total, entry) => total + estimateBytes(entry), 0);
+      if (typeof value === 'object') return Object.entries(value).reduce((total, [key, entry]) => total + key.length * 2 + estimateBytes(entry), 0);
+      return 0;
+    };
     const NativeWorker = window.Worker;
     const observedWorker = new Proxy(NativeWorker, {
       construct(target, args: ConstructorParameters<typeof Worker>) {
         scope.__profitFinderWorkerStarts = (scope.__profitFinderWorkerStarts ?? 0) + 1;
         const worker = Reflect.construct(target, args) as Worker;
+        const nativePostMessage = worker.postMessage.bind(worker);
+        worker.postMessage = ((message: unknown, transfer?: Transferable[]) => {
+          const type = typeof message === 'object' && message !== null && 'type' in message ? String((message as { type: unknown }).type) : 'unknown';
+          let detail = '';
+          if ((type === 'context-delta' || type === 'data-delta') && typeof message === 'object' && message !== null) {
+            const delta = message as { patch?: object; records?: Record<string, unknown[]>; removed?: Record<string, unknown[]>; unavailableAdded?: unknown[]; unavailableRemoved?: unknown[] };
+            const compact = message as { quotes?: unknown[]; buyOrders?: unknown[]; history?: unknown[]; removedQuotes?: unknown[] };
+            detail = type === 'context-delta'
+              ? `patch=${Object.keys(delta.patch ?? {}).join(',')}`
+              : `quotes=${compact.quotes?.length ?? 0};buyOrders=${compact.buyOrders?.length ?? 0};history=${compact.history?.length ?? 0};removed=${compact.removedQuotes?.length ?? 0};unavailable=${(delta.unavailableAdded?.length ?? 0) + (delta.unavailableRemoved?.length ?? 0)}`;
+          }
+          scope.__profitFinderWorkerMessages?.push({ type, bytes: estimateBytes(message), detail });
+          return nativePostMessage(message, transfer ?? []);
+        }) as typeof worker.postMessage;
         worker.addEventListener('message', (event: MessageEvent<{ type?: string; rows?: unknown[] }>) => {
           if (event.data.type === 'rows') scope.__profitFinderWorkerRows = (scope.__profitFinderWorkerRows ?? 0) + (event.data.rows?.length ?? 0);
+          if (event.data.type === 'updates') scope.__profitFinderWorkerUpdates = (scope.__profitFinderWorkerUpdates ?? 0) + (event.data.rows?.length ?? 0);
           if (event.data.type === 'done') scope.__profitFinderWorkerJobsDone = (scope.__profitFinderWorkerJobsDone ?? 0) + 1;
         });
         return worker;
@@ -128,6 +161,24 @@ test('el Web Worker termina el cálculo en segundo plano de 5,725 variantes', as
   await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerStarts?: number }).__profitFinderWorkerStarts ?? 0), { timeout: 10_000 }).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerRows?: number }).__profitFinderWorkerRows ?? 0), { timeout: 110_000 }).toBeGreaterThanOrEqual(5_725);
   await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerJobsDone?: number }).__profitFinderWorkerJobsDone ?? 0), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  const workerMessages = await page.evaluate(() => (window as Window & { __profitFinderWorkerMessages?: Array<{ type: string; bytes: number; detail?: string }> }).__profitFinderWorkerMessages ?? []);
+  const calculationMessages = workerMessages.filter(({ type }) => type === 'calculate');
+  const contextMessages = workerMessages.filter(({ type }) => type === 'context-delta');
+  const dataMessages = workerMessages.filter(({ type }) => type === 'data-delta');
+  console.log(`[QA worker payloads] ${JSON.stringify({
+    byType: Object.fromEntries([...new Set(workerMessages.map(({ type }) => type))].map((type) => [type, workerMessages.filter((entry) => entry.type === type).length])),
+    initBytes: workerMessages.find(({ type }) => type === 'init')?.bytes ?? 0,
+    maxCalculateBytes: Math.max(0, ...calculationMessages.map(({ bytes }) => bytes)),
+    maxContextDeltaBytes: Math.max(0, ...contextMessages.map(({ bytes }) => bytes)),
+    maxDataDeltaBytes: Math.max(0, ...dataMessages.map(({ bytes }) => bytes)),
+    largestDeltas: [...dataMessages].sort((a, b) => b.bytes - a.bytes).slice(0, 5).map(({ bytes, detail }) => ({ bytes, detail })),
+    totalBytes: workerMessages.reduce((sum, message) => sum + message.bytes, 0),
+  })}`);
+  expect(workerMessages.filter(({ type }) => type === 'init')).toHaveLength(1);
+  expect(calculationMessages.every(({ bytes }) => bytes < 1_000_000)).toBe(true);
+  expect(dataMessages.length).toBeGreaterThan(0);
+  expect(dataMessages.every(({ bytes }) => bytes < 1_000_000)).toBe(true);
+  expect(calculationMessages.length).toBeGreaterThanOrEqual(2);
 });
 
 test('los selectores propios aceptan teclado sin controles nativos', async ({ page }) => {

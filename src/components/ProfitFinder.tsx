@@ -27,7 +27,7 @@ const PRICE_BATCH_SIZE = 80;
 const HISTORY_BATCH_SIZE = 80;
 const PRICE_REQUEST_CONCURRENCY = 2;
 const PRICE_BATCH_DELAY_MS = 250;
-const PRICE_QUOTE_COMMIT_BATCHES = 4;
+const PRICE_QUOTE_COMMIT_BATCHES = 8;
 const HISTORY_REQUEST_CONCURRENCY = 1;
 const HISTORY_BATCH_DELAY_MS = 500;
 const ROW_CALCULATION_SLICE_MS = 6;
@@ -40,13 +40,87 @@ type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'm
 type SortDirection = 'asc' | 'desc';
 type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; hasCachedData: boolean; lastSuccessAt: number | null };
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
-type WorkerMessage = { type: 'rows'; jobId: string; rows: WorkerRowMessage[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
+type WorkerMessage = { type: 'ready' } | { type: 'rows'; jobId: string; rows: WorkerRowMessage[] } | { type: 'updates'; rows: WorkerRowMessage[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
 type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onRows: (rows: FinderRow[]) => void; onDone: () => void; onError: () => void };
+
+function mergeFinderRows(previous: FinderRow[], changed: FinderRow[]) {
+  if (!previous.length || !changed.length) return previous;
+  const byId = new Map(changed.map((row) => [row.candidate.item.id, row]));
+  let didChange = false;
+  const next = previous.map((row) => {
+    const updated = byId.get(row.candidate.item.id);
+    if (!updated) return row;
+    didChange = true;
+    return updated;
+  });
+  return didChange ? next : previous;
+}
+
+type FinderDataDelta = {
+  quotes?: ScopedMarketQuotes;
+  buyOrders?: Record<string, { value: number; updatedAt: string }>;
+  history?: HistoryEntry[];
+  removedQuotes?: string[];
+  unavailableAdded?: string[];
+  unavailableRemoved?: string[];
+};
+
+function postFinderDataDelta(worker: Worker | null, initialized: boolean, delta: FinderDataDelta) {
+  if (!worker || !initialized) return;
+  const quoteItemIds: string[] = [];
+  const quoteCities: string[] = [];
+  const quoteTimestamps: string[] = [];
+  const quoteSources: string[] = [];
+  const itemIndexes = new Map<string, number>();
+  const cityIndexes = new Map<string, number>();
+  const timestampIndexes = new Map<string, number>();
+  const sourceIndexes = new Map<string, number>();
+  const quotes = Object.values(delta.quotes ?? {}).map(({ market, city, quality, itemId, value, updatedAt, side, source }) => {
+    const addIndex = (value: string, values: string[], indexes: Map<string, number>) => {
+      let index = indexes.get(value);
+      if (index === undefined) {
+        index = values.length;
+        values.push(value);
+        indexes.set(value, index);
+      }
+      return index;
+    };
+    return [
+      market === 'royal' ? 0 : 1,
+      addIndex(city, quoteCities, cityIndexes),
+      quality,
+      addIndex(itemId, quoteItemIds, itemIndexes),
+      value,
+      addIndex(updatedAt, quoteTimestamps, timestampIndexes),
+      side === 'sell' ? 0 : 1,
+      source ? addIndex(source, quoteSources, sourceIndexes) : -1,
+    ] as const;
+  });
+  const buyOrders = Object.entries(delta.buyOrders ?? {}).map(([key, quote]) => {
+    const [itemId, city, quality] = JSON.parse(key) as [string, string, number];
+    return [itemId, city, quality, quote.value, quote.updatedAt] as const;
+  });
+  if (!quotes.length && !buyOrders.length && !delta.history?.length && !delta.removedQuotes?.length && !delta.unavailableAdded?.length && !delta.unavailableRemoved?.length) return;
+  worker.postMessage({ type: 'data-delta', ...delta, quotes, quoteItemIds, quoteCities, quoteTimestamps, quoteSources, buyOrders });
+}
 
 function chunk<T>(values: T[], size: number) {
   const chunks: T[][] = [];
   for (let index = 0; index < values.length; index += size) chunks.push(values.slice(index, index + size));
   return chunks;
+}
+
+function makePriorityRefreshKey(server: Server, refreshToken: number, itemIds: string[]) {
+  let fingerprint = 2166136261;
+  for (const id of itemIds) {
+    for (let index = 0; index < id.length; index += 1) {
+      fingerprint ^= id.charCodeAt(index);
+      fingerprint = Math.imul(fingerprint, 16777619);
+    }
+    fingerprint ^= 0xff;
+    fingerprint = Math.imul(fingerprint, 16777619);
+  }
+  return `${server}:${refreshToken}:${itemIds.length}:${fingerprint >>> 0}`;
 }
 
 function searchNormalize(value: string) {
@@ -240,19 +314,49 @@ export default function ProfitFinder() {
   const [candidates, setCandidates] = useState<FinderCandidate[]>([]);
   const [allMaterialIds, setAllMaterialIds] = useState<string[]>([]);
   const [candidatesReady, setCandidatesReady] = useState(false);
+  const [calculationContextVersion, setCalculationContextVersion] = useState(0);
   const [priorityRows, setPriorityRows] = useState<FinderRow[]>([]);
   const [priorityRowsReady, setPriorityRowsReady] = useState(false);
+  const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
   const calculationWorker = useRef<Worker | null>(null);
   const workerJobs = useRef(new Map<string, WorkerJob>());
+  const initializedWorker = useRef<Worker | null>(null);
+  const workerContextSnapshot = useRef<FinderCalculationContext | null>(null);
+  const candidateByIdRef = useRef(new Map<string, FinderCandidate>());
   const nextWorkerJobId = useRef(0);
+  const pendingWorkerUpdates = useRef(new Map<string, FinderRow>());
+  const pendingWorkerUpdateTimer = useRef<number | null>(null);
 
   useEffect(() => {
     if (typeof Worker === 'undefined') return;
     const worker = new Worker(new URL('../workers/profitFinder.worker.ts', import.meta.url), { type: 'module' });
     const jobs = workerJobs.current;
+    const pendingUpdates = pendingWorkerUpdates.current;
     calculationWorker.current = worker;
+    const flushWorkerUpdates = () => {
+      pendingWorkerUpdateTimer.current = null;
+      if (pendingUpdates.size === 0) return;
+      const rows = [...pendingUpdates.values()];
+      pendingUpdates.clear();
+      startTransition(() => {
+        setPriorityRows((previous) => mergeFinderRows(previous, rows));
+        setBackgroundRows((previous) => mergeFinderRows(previous, rows));
+      });
+      setBestCommitVersion((version) => version + 1);
+    };
     worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
       const message = event.data;
+      if (message.type === 'ready') return;
+      if (message.type === 'updates') {
+        for (const { itemId, values } of message.rows) {
+          const candidate = candidateByIdRef.current.get(itemId);
+          if (candidate) pendingUpdates.set(itemId, { candidate, ...values });
+        }
+        if (pendingUpdates.size && pendingWorkerUpdateTimer.current === null) {
+          pendingWorkerUpdateTimer.current = window.setTimeout(flushWorkerUpdates, 500);
+        }
+        return;
+      }
       const job = jobs.get(message.jobId);
       if (!job) return;
       if (message.type === 'rows') {
@@ -278,6 +382,11 @@ export default function ProfitFinder() {
     return () => {
       worker.terminate();
       calculationWorker.current = null;
+      initializedWorker.current = null;
+      workerContextSnapshot.current = null;
+      if (pendingWorkerUpdateTimer.current !== null) window.clearTimeout(pendingWorkerUpdateTimer.current);
+      pendingWorkerUpdateTimer.current = null;
+      pendingUpdates.clear();
       jobs.clear();
     };
   }, []);
@@ -350,6 +459,11 @@ export default function ProfitFinder() {
     };
   }, [locale]);
 
+  useEffect(() => {
+    if (!candidatesReady) return;
+    candidateByIdRef.current = new Map(candidates.map((candidate) => [candidate.item.id, candidate]));
+  }, [candidates, candidatesReady]);
+
   const maximumSpecs = useMemo(() => maxSpecLevels(), []);
   const activeSpecs = specsSource === 'max' ? maximumSpecs : specs;
   const selectedReturnRate = useMemo(() => getResourceReturnRate({
@@ -387,29 +501,38 @@ export default function ProfitFinder() {
       pendingBuyOrders = {};
       pendingClearedQuoteKeys = [];
       pendingQuoteBatches = 0;
-      setUnavailableQuotes((previous) => {
-        const next = new Set(previous);
-        for (const key of clearedKeys) next.add(key);
-        for (const key of Object.keys(quoteBatch)) next.delete(key);
-        return next;
-      });
-      if (clearedKeys.length || Object.keys(quoteBatch).length) setLiveQuotes((previous) => {
-        const next = { ...previous };
-        for (const key of clearedKeys) delete next[key];
-        return { ...next, ...quoteBatch };
-      });
-      if (Object.keys(buyOrderBatch).length) setBuyOrderQuotes((previous) => ({ ...previous, ...buyOrderBatch }));
-      setBestCommitVersion((version) => version + 1);
+      const workerReady = calculationWorker.current !== null && initializedWorker.current === calculationWorker.current;
+      if (!workerReady) {
+        setUnavailableQuotes((previous) => {
+          const next = new Set(previous);
+          for (const key of clearedKeys) next.add(key);
+          for (const key of Object.keys(quoteBatch)) next.delete(key);
+          return next;
+        });
+        if (clearedKeys.length || Object.keys(quoteBatch).length) setLiveQuotes((previous) => {
+          const next = { ...previous };
+          for (const key of clearedKeys) delete next[key];
+          return { ...next, ...quoteBatch };
+        });
+        if (Object.keys(buyOrderBatch).length) setBuyOrderQuotes((previous) => ({ ...previous, ...buyOrderBatch }));
+        setBestCommitVersion((version) => version + 1);
+      }
     };
     for (const batch of [...chunk(priorityPriceIds, PRICE_BATCH_SIZE), ...chunk(backgroundPriceIds, PRICE_BATCH_SIZE)]) {
       priceJobs.push(async () => {
         const rows = await fetchPrices(batch, server, [...CITIES, BLACK_MARKET], () => {
           if (!isCancelled) setLoadState((previous) => ({ ...previous, retrying: true }));
         });
-        if (rows.length) setLoadState((previous) => ({ ...previous, hasCachedData: true }));
+        if (rows.length) setLoadState((previous) => previous.hasCachedData ? previous : ({ ...previous, hasCachedData: true }));
         try { await writeBrowserMarketSnapshot(server, rows, []); } catch { /* storage quota must not discard a successful network result */ }
         if (isCancelled) return;
         const received = convertPriceRows(rows, server);
+        postFinderDataDelta(calculationWorker.current, initializedWorker.current === calculationWorker.current, {
+          quotes: received.quotes,
+          buyOrders: received.buyOrders,
+          removedQuotes: received.clearedQuoteKeys,
+          unavailableAdded: received.clearedQuoteKeys,
+        });
         Object.assign(pendingQuotes, received.quotes);
         Object.assign(pendingBuyOrders, received.buyOrders);
         pendingClearedQuoteKeys.push(...received.clearedQuoteKeys);
@@ -426,16 +549,27 @@ export default function ProfitFinder() {
         if (isCancelled) return;
         if (cached.prices.length) {
           const converted = convertPriceRows(cached.prices, server);
-          setUnavailableQuotes((previous) => {
-            const next = new Set(previous);
-            for (const key of converted.clearedQuoteKeys) next.add(key);
-            for (const key of Object.keys(converted.quotes)) next.delete(key);
-            return next;
+          const workerReady = calculationWorker.current !== null && initializedWorker.current === calculationWorker.current;
+          if (!workerReady) {
+            setUnavailableQuotes((previous) => {
+              const next = new Set(previous);
+              for (const key of converted.clearedQuoteKeys) next.add(key);
+              for (const key of Object.keys(converted.quotes)) next.delete(key);
+              return next;
+            });
+            setLiveQuotes((previous) => ({ ...converted.quotes, ...previous }));
+            setBuyOrderQuotes((previous) => ({ ...converted.buyOrders, ...previous }));
+          }
+          postFinderDataDelta(calculationWorker.current, initializedWorker.current === calculationWorker.current, {
+            quotes: converted.quotes,
+            buyOrders: converted.buyOrders,
+            unavailableAdded: converted.clearedQuoteKeys,
           });
-          setLiveQuotes((previous) => ({ ...converted.quotes, ...previous }));
-          setBuyOrderQuotes((previous) => ({ ...converted.buyOrders, ...previous }));
         }
-        if (cached.history.length) setHistory((previous) => mergeHistory(previous, cached.history, server));
+        if (cached.history.length) {
+          setHistory((previous) => mergeHistory(previous, cached.history, server));
+          postFinderDataDelta(calculationWorker.current, initializedWorker.current === calculationWorker.current, { history: cached.history });
+        }
         const hasCachedData = cached.prices.length + cached.history.length > 0;
         if (hasCachedData) {
           setLoadState((previous) => ({ ...previous, hasCachedData: true, lastSuccessAt: previous.lastSuccessAt ?? cached.cachedAt }));
@@ -455,6 +589,7 @@ export default function ProfitFinder() {
       let cursor = 0;
       let failures = 0;
       let rateLimitFailures = 0;
+      let completedJobs = 0;
       const worker = async () => {
         while (!isCancelled) {
           const index = cursor;
@@ -467,8 +602,10 @@ export default function ProfitFinder() {
             if (error instanceof MarketRequestError && error.status === 429) rateLimitFailures += 1;
           } finally {
             if (!isCancelled) {
-              setLoadState((previous) => ({ ...previous, done: previous.done + 1, failures, rateLimitFailures }));
-              setBestCommitVersion((version) => version + 1);
+              completedJobs += 1;
+              if (completedJobs % 4 === 0 || completedJobs === priceJobs.length) {
+                setLoadState((previous) => ({ ...previous, done: completedJobs, failures, rateLimitFailures }));
+              }
             }
           }
           if (!isCancelled) await new Promise((resolve) => setTimeout(resolve, PRICE_BATCH_DELAY_MS));
@@ -502,14 +639,52 @@ export default function ProfitFinder() {
     premium, returnLocation, sellDestination, locale, maxAgeDays, now: calculationNow,
   }), [allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides, allManualSellPrices, unavailableQuotes, materialCityMode, materialCity, materialOrder, quality, activeSpecs, selectedReturnRate, quantity, calculatorPreferences.returnMode, premium, returnLocation, sellDestination, locale, maxAgeDays, calculationNow]);
 
+  const calculationContextRef = useRef(calculationContext);
   const calculateCandidateRow = useCallback((candidate: FinderCandidate): FinderRow => ({
     candidate,
-    ...calculateFinderRowValues(candidate, calculationContext),
-  }), [calculationContext]);
+    ...calculateFinderRowValues(candidate, calculationContextRef.current),
+  }), []);
+
+  useEffect(() => {
+    calculationContextRef.current = calculationContext;
+    const worker = calculationWorker.current;
+    if (!hasHydratedStorage || !candidatesReady || !worker || initializedWorker.current === worker) return;
+
+    candidateByIdRef.current = new Map(candidates.map((candidate) => [candidate.item.id, candidate]));
+    worker.postMessage({
+      type: 'init',
+      context: calculationContext,
+      candidates: candidates.map(({ item, tier, enchant }) => ({ item, tier, enchant })),
+    });
+    initializedWorker.current = worker;
+    workerContextSnapshot.current = calculationContext;
+  }, [hasHydratedStorage, candidatesReady, candidates, calculationContext]);
+
+  useEffect(() => {
+    calculationContextRef.current = calculationContext;
+    const worker = calculationWorker.current;
+    const previous = workerContextSnapshot.current;
+    if (!worker) {
+      if (hasHydratedStorage && candidatesReady && previous !== calculationContext) setCalculationContextVersion((version) => version + 1);
+      return;
+    }
+    if (initializedWorker.current !== worker || !previous || previous === calculationContext) return;
+
+    const dataKeys = new Set(['allQuotes', 'marketQuotes', 'buyOrderQuotes', 'history', 'unavailableQuotes']);
+    const patch: Partial<FinderCalculationContext> = {};
+    for (const key of Object.keys(calculationContext) as Array<keyof FinderCalculationContext>) {
+      if (!dataKeys.has(key) && previous[key] !== calculationContext[key]) {
+        (patch as Record<string, unknown>)[key] = calculationContext[key];
+      }
+    }
+
+    if (Object.keys(patch).length) worker.postMessage({ type: 'context-delta', patch });
+    workerContextSnapshot.current = calculationContext;
+  }, [calculationContext, hasHydratedStorage, candidatesReady]);
 
   const deferredQuery = useDeferredValue(query);
   const filterQuery = searchNormalize(deferredQuery);
-  const priorityQuery = searchNormalize(query);
+  const priorityQuery = filterQuery;
   const hasNarrowingFilter = Boolean(filterQuery) || categoryFilter !== 'all' || tierFilter !== 'all' || enchantFilter !== 'all';
   const hasPriorityFilter = Boolean(priorityQuery) || categoryFilter !== 'all' || tierFilter !== 'all' || enchantFilter !== 'all';
   const priorityCandidates = useMemo(() => {
@@ -534,25 +709,34 @@ export default function ProfitFinder() {
       item.id,
       ...getFallbackRecipe(item.id).map((material) => material.id),
     ])));
-    const refreshKey = JSON.stringify([server, refreshToken, itemIds]);
+    const refreshKey = makePriorityRefreshKey(server, refreshToken, itemIds);
     if (priorityRefreshes.current.has(refreshKey)) return;
     priorityRefreshes.current.add(refreshKey);
 
     const applyRows = (rows: MarketPrice[]) => {
       if (isCancelled) return;
       const received = convertPriceRows(rows, server);
-      setUnavailableQuotes((previous) => {
-        const next = new Set(previous);
-        for (const key of received.clearedQuoteKeys) next.add(key);
-        for (const key of Object.keys(received.quotes)) next.delete(key);
-        return next;
+      const workerReady = calculationWorker.current !== null && initializedWorker.current === calculationWorker.current;
+      if (!workerReady) {
+        setUnavailableQuotes((previous) => {
+          const next = new Set(previous);
+          for (const key of received.clearedQuoteKeys) next.add(key);
+          for (const key of Object.keys(received.quotes)) next.delete(key);
+          return next;
+        });
+        if (received.clearedQuoteKeys.length || Object.keys(received.quotes).length) setLiveQuotes((previous) => {
+          const next = { ...previous };
+          for (const key of received.clearedQuoteKeys) delete next[key];
+          return { ...next, ...received.quotes };
+        });
+        if (Object.keys(received.buyOrders).length) setBuyOrderQuotes((previous) => ({ ...previous, ...received.buyOrders }));
+      }
+      postFinderDataDelta(calculationWorker.current, initializedWorker.current === calculationWorker.current, {
+        quotes: received.quotes,
+        buyOrders: received.buyOrders,
+        removedQuotes: received.clearedQuoteKeys,
+        unavailableAdded: received.clearedQuoteKeys,
       });
-      if (received.clearedQuoteKeys.length || Object.keys(received.quotes).length) setLiveQuotes((previous) => {
-        const next = { ...previous };
-        for (const key of received.clearedQuoteKeys) delete next[key];
-        return { ...next, ...received.quotes };
-      });
-      if (Object.keys(received.buyOrders).length) setBuyOrderQuotes((previous) => ({ ...previous, ...received.buyOrders }));
     };
 
     void (async () => {
@@ -614,7 +798,7 @@ export default function ProfitFinder() {
       }
     };
     const worker = calculationWorker.current;
-    if (worker) {
+    if (worker && initializedWorker.current === worker) {
       const jobId = `priority-${nextWorkerJobId.current++}`;
       activeWorkerJobs.set(jobId, {
         candidates: priorityCandidates,
@@ -623,10 +807,7 @@ export default function ProfitFinder() {
         onDone: commit,
         onError: () => { calculated.length = 0; cursor = 0; processChunk(); },
       });
-      worker.postMessage({
-        type: 'calculate', jobId, context: calculationContext,
-        candidates: priorityCandidates.map(({ item, tier, enchant }) => ({ item, tier, enchant })),
-      });
+      worker.postMessage({ type: 'calculate', jobId, itemIds: priorityCandidates.map(({ item }) => item.id) });
     } else processChunk();
     return () => {
       isCancelled = true;
@@ -638,9 +819,8 @@ export default function ProfitFinder() {
         }
       }
     };
-  }, [hasHydratedStorage, candidatesReady, priorityCandidates, calculateCandidateRow, calculationContext]);
+  }, [hasHydratedStorage, candidatesReady, priorityCandidates, calculateCandidateRow, calculationContextVersion]);
   const backgroundCandidates = useMemo(() => candidates.filter(({ item }) => !priorityCandidateIds.has(item.id)), [candidates, priorityCandidateIds]);
-  const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
   useEffect(() => {
     if (!hasHydratedStorage || hasNarrowingFilter || backgroundCandidates.length === 0 || backgroundRecalcVersion === 0) {
       setBackgroundRows([]);
@@ -671,7 +851,7 @@ export default function ProfitFinder() {
       }
     };
     const worker = calculationWorker.current;
-    if (worker) {
+    if (worker && initializedWorker.current === worker) {
       const jobId = `background-${nextWorkerJobId.current++}`;
       activeWorkerJobs.set(jobId, {
         candidates: backgroundCandidates,
@@ -680,10 +860,7 @@ export default function ProfitFinder() {
         onDone: commit,
         onError: () => { calculated.length = 0; cursor = 0; processChunk(); },
       });
-      worker.postMessage({
-        type: 'calculate', jobId, context: calculationContext,
-        candidates: backgroundCandidates.map(({ item, tier, enchant }) => ({ item, tier, enchant })),
-      });
+      worker.postMessage({ type: 'calculate', jobId, itemIds: backgroundCandidates.map(({ item }) => item.id) });
     } else timer = window.setTimeout(processChunk, 0);
     return () => {
       isCancelled = true;
@@ -695,7 +872,7 @@ export default function ProfitFinder() {
         }
       }
     };
-  }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContext]);
+  }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContextVersion]);
   const rows = useMemo(() => hasNarrowingFilter ? priorityRows : [...priorityRows, ...backgroundRows], [hasNarrowingFilter, priorityRows, backgroundRows]);
 
   const eligibleHistoryRequests = useMemo(() => rows
@@ -743,7 +920,10 @@ export default function ProfitFinder() {
             if (entries.length) {
               setLoadState((previous) => ({ ...previous, hasCachedData: true }));
               try { await writeBrowserMarketSnapshot(generationServer, [], entries); } catch { /* keep successful network data when cache is unavailable */ }
-              if (!isCancelled) setHistory((previous) => mergeHistory(previous, entries, generationServer));
+              if (!isCancelled) {
+                setHistory((previous) => mergeHistory(previous, entries, generationServer));
+                postFinderDataDelta(calculationWorker.current, initializedWorker.current === calculationWorker.current, { history: entries });
+              }
             }
           } catch (error) {
             failures += 1;
