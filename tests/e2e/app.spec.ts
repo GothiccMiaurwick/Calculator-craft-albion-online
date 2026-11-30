@@ -145,6 +145,39 @@ test('la pantalla inicial es el buscador global y permite abrir un objeto en la 
   await expect(page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first()).toBeVisible();
 });
 
+test('el buscador se mantiene usable y sin scroll horizontal en varios anchos', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  const tableHeader = page.locator('[class*="tableHeader"]');
+  const rows = page.locator('button[class*="tableRow"]');
+  await expect(tableHeader).toBeVisible();
+  await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+
+  for (const width of [360, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 768 });
+    await expect(tableHeader).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const header = document.querySelector('[class*="tableHeader"]');
+      const scroller = document.querySelector('[class*="virtualScroller"]');
+      const visibleRows = [...document.querySelectorAll('button[class*="tableRow"]')]
+        .filter((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0;
+        }).length;
+      return {
+        pageHasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        headerVisible: Boolean(header && header.getBoundingClientRect().width > 0),
+        rowsVisible: visibleRows,
+        scrollerExists: Boolean(scroller),
+      };
+    });
+    expect(layout.pageHasHorizontalOverflow, `overflow horizontal at ${width}px`).toBe(false);
+    expect(layout.headerVisible, `header visible at ${width}px`).toBe(true);
+    expect(layout.scrollerExists, `table scroller at ${width}px`).toBe(true);
+    expect(layout.rowsVisible, `visible rows at ${width}px`).toBeGreaterThanOrEqual(3);
+  }
+});
+
 test('el buscador crea un Web Worker y sigue aceptando filtros durante el cálculo', async ({ page }) => {
   await instrumentFinderWorker(page);
   await page.goto('/');

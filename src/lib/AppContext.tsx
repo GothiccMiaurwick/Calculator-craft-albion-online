@@ -230,33 +230,12 @@ function normalizePlannerItems(items: unknown): PlannerItem[] {
 }
 
 // --- Initial Data ---
-const INITIAL_RESOURCES: ResourceRow[] = [
-  { tier: 'T4.0', tela: 287, lingote: 282, tablas: 289, cuero: 315 },
-  { tier: 'T4.1', tela: 406, lingote: 564, tablas: 330, cuero: 479 },
-  { tier: 'T4.2', tela: 1900, lingote: 2700, tablas: 1300, cuero: 2043 },
-  { tier: 'T4.3', tela: 8800, lingote: 6800, tablas: 7000, cuero: 8150 },
-  { tier: 'T4.4', tela: 39900, lingote: 42000, tablas: 40000, cuero: 42000 },
-  { tier: 'T5.0', tela: 1009, lingote: 1024, tablas: 836, cuero: 1337 },
-  { tier: 'T5.1', tela: 1845, lingote: 1933, tablas: 1294, cuero: 1850 },
-  { tier: 'T5.2', tela: 4300, lingote: 6900, tablas: 4500, cuero: 5900 },
-  { tier: 'T5.3', tela: 19100, lingote: 27000, tablas: 23500, cuero: 24000 },
-  { tier: 'T5.4', tela: 100000, lingote: 109000, tablas: 120000, cuero: 97000 },
-  { tier: 'T6.0', tela: 3237, lingote: 3135, tablas: 2939, cuero: 4842 },
-  { tier: 'T6.1', tela: 6150, lingote: 7200, tablas: 4850, cuero: 8800 },
-  { tier: 'T6.2', tela: 20000, lingote: 25000, tablas: 18900, cuero: 24500 },
-  { tier: 'T6.3', tela: 43000, lingote: 86000, tablas: 76000, cuero: 80100 },
-  { tier: 'T6.4', tela: 285000, lingote: 316000, tablas: 315000, cuero: 300000 },
-  { tier: 'T7.0', tela: 9000, lingote: 7960, tablas: 10300, cuero: 15000 },
-  { tier: 'T7.1', tela: 21000, lingote: 22500, tablas: 16900, cuero: 28000 },
-  { tier: 'T7.2', tela: 46000, lingote: 75000, tablas: 60000, cuero: 77100 },
-  { tier: 'T7.3', tela: 215000, lingote: 250000, tablas: 236000, cuero: 230000 },
-  { tier: 'T7.4', tela: 890000, lingote: 722000, tablas: 940000, cuero: 862000 },
-  { tier: 'T8.0', tela: 26800, lingote: 28200, tablas: 32000, cuero: 35200 },
-  { tier: 'T8.1', tela: 56800, lingote: 79000, tablas: 56000, cuero: 85000 },
-  { tier: 'T8.2', tela: 195000, lingote: 240000, tablas: 213000, cuero: 233000 },
-  { tier: 'T8.3', tela: 650000, lingote: 650000, tablas: 650000, cuero: 700000 },
-  { tier: 'T8.4', tela: 3050000, lingote: 3000000, tablas: 3050000, cuero: 3000000 },
-];
+// Empty values keep unverified sample prices from appearing as live market data.
+const INITIAL_RESOURCES: ResourceRow[] = Array.from({ length: 25 }, (_, index) => {
+  const tier = 4 + Math.floor(index / 5);
+  const enchant = index % 5;
+  return { tier: `T${tier}.${enchant}`, tela: 0, lingote: 0, tablas: 0, cuero: 0 };
+});
 
 const INITIAL_JOURNALS: JournalType[] = [
   {
