@@ -2,7 +2,7 @@
 
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ChevronDown, ChevronUp, Search, Settings2, AlertTriangle, RefreshCw, Trophy, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, Search, Settings2, AlertTriangle, RefreshCw, Trophy, Sparkles, Info } from 'lucide-react';
 import { useApp } from '@/lib/AppContext';
 import { fetchHistoryPrices, fetchPrices, formatPriceAge, type MarketPrice } from '@/lib/api';
 import { getFallbackRecipe } from '@/lib/fallbacks';
@@ -38,7 +38,7 @@ type SellDestination = 'royal' | 'blackMarket' | 'best';
 type MaterialOrder = 'sell' | 'buy';
 type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market';
 type SortDirection = 'asc' | 'desc';
-type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; hasCachedData: boolean; lastSuccessAt: number | null };
+type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; emptyQuoteCount: number; hasCachedData: boolean; lastSuccessAt: number | null };
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
 type WorkerMessage = { type: 'ready' } | { type: 'rows'; jobId: string; rows: WorkerRowMessage[] } | { type: 'updates'; rows: WorkerRowMessage[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
 type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onRows: (rows: FinderRow[]) => void; onDone: () => void; onError: () => void };
@@ -280,7 +280,7 @@ export default function ProfitFinder() {
   const [unavailableQuotes, setUnavailableQuotes] = useState<Set<string>>(() => new Set());
   const [buyOrderQuotes, setBuyOrderQuotes] = useState<Record<string, { value: number; updatedAt: string }>>({});
   const [history, setHistory] = useState<Record<string, HistoryEntry[]>>({});
-  const [loadState, setLoadState] = useState<LoadState>({ active: false, phase: 'prices', retrying: false, done: 0, total: 0, failures: 0, rateLimitFailures: 0, hasCachedData: false, lastSuccessAt: null });
+  const [loadState, setLoadState] = useState<LoadState>({ active: false, phase: 'prices', retrying: false, done: 0, total: 0, failures: 0, rateLimitFailures: 0, emptyQuoteCount: 0, hasCachedData: false, lastSuccessAt: null });
   const [bestCommitVersion, setBestCommitVersion] = useState(0);
   const [backgroundRecalcVersion, setBackgroundRecalcVersion] = useState(0);
   const [displayedTopRow, setDisplayedTopRow] = useState<FinderRow | null>(null);
@@ -530,6 +530,9 @@ export default function ProfitFinder() {
         const rows = await fetchPrices(batch, server, [...CITIES, BLACK_MARKET], () => {
           if (!isCancelled) setLoadState((previous) => ({ ...previous, retrying: true }));
         });
+        if (!rows.length && !isCancelled) {
+          setLoadState((previous) => ({ ...previous, emptyQuoteCount: previous.emptyQuoteCount + batch.length }));
+        }
         if (rows.length) setLoadState((previous) => previous.hasCachedData ? previous : ({ ...previous, hasCachedData: true }));
         try { await writeBrowserMarketSnapshot(server, rows, []); } catch { /* storage quota must not discard a successful network result */ }
         if (isCancelled) return;
@@ -549,7 +552,7 @@ export default function ProfitFinder() {
     }
     historyRequested.current.clear();
     setPricesReady(false);
-    setLoadState((previous) => ({ ...previous, active: true, phase: 'prices', retrying: false, done: 0, total: priceJobs.length, failures: 0, rateLimitFailures: 0, hasCachedData: Object.values(marketQuotes).some((quote) => quote.server === server) }));
+    setLoadState((previous) => ({ ...previous, active: true, phase: 'prices', retrying: false, done: 0, total: priceJobs.length, failures: 0, rateLimitFailures: 0, emptyQuoteCount: 0, hasCachedData: Object.values(marketQuotes).some((quote) => quote.server === server) }));
     void (async () => {
       let cacheSnapshotAt: number | null = null;
       const applyCachedSnapshot = (cached: Awaited<ReturnType<typeof readBrowserMarketSnapshot>>) => {
@@ -1126,6 +1129,8 @@ export default function ProfitFinder() {
         <div className={styles.listMeta}>
           <strong>{formatNumber(visibleRows.length)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
           <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables' : 'profitable'}</span>
+          <Info className={styles.profitDisclaimer} size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'} />
+          {loadState.emptyQuoteCount > 0 && <span className={styles.emptyQuoteNotice} role="status">{locale === 'es' ? `Sin cotizaciones recientes para ${formatNumber(loadState.emptyQuoteCount)} objetos` : `No recent quotes for ${formatNumber(loadState.emptyQuoteCount)} items`}</span>}
           <p>{formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {returnLocation === 'hideout' ? (locale === 'es' ? 'Escondite' : 'Hideout') : returnLocation === 'bonus' ? (locale === 'es' ? 'Ciudad con bonus' : 'City bonus') : materialCity} · {premium ? 'Premium' : (locale === 'es' ? 'Sin Premium' : 'No Premium')} · {useFocus ? (locale === 'es' ? 'Enfoque' : 'Focus') : (locale === 'es' ? 'Sin enfoque' : 'No focus')}</p>
           {loadState.total > 0 && <div className={styles.progressInline} aria-live="polite">
           <div className={styles.progressLine}><span style={{ transform: `scaleX(${progressPct / 100})` }} /></div>
