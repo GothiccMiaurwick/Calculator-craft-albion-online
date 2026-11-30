@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requestAodpJson } from '@/lib/aodpProxy';
+import { validateMarketProxyParams } from '@/lib/marketProxyValidation';
 
 const BASE_URLS: Record<string, string> = {
   west: 'https://west.albion-online-data.com',
@@ -14,8 +15,9 @@ export async function GET(request: NextRequest) {
   const locations = searchParams.get('locations') || 'Caerleon';
   const qualities = searchParams.get('qualities') || '1,2,3,4';
 
-  if (!ids) {
-    return NextResponse.json({ error: 'Missing ids' }, { status: 400 });
+  const validationError = validateMarketProxyParams(searchParams, ['ids', 'server', 'locations', 'qualities']);
+  if (validationError) {
+    return NextResponse.json({ error: validationError }, { status: 400 });
   }
   if (!Object.hasOwn(BASE_URLS, server)) {
     return NextResponse.json({ error: 'Unsupported market region.' }, { status: 400 });

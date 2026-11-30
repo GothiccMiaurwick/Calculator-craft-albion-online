@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requestAodpJson } from '@/lib/aodpProxy';
+import { validateMarketProxyParams } from '@/lib/marketProxyValidation';
 
 const BASE_URLS: Record<string, string> = {
   west: 'https://west.albion-online-data.com',
@@ -17,8 +18,9 @@ export async function GET(request: NextRequest) {
   const date = searchParams.get('date');
   const endDate = searchParams.get('end_date');
 
-  if (!ids) {
-    return NextResponse.json({ error: 'Missing ids' }, { status: 400 });
+  const validationError = validateMarketProxyParams(searchParams, ['ids', 'server', 'locations', 'time-scale', 'qualities', 'date', 'end_date']);
+  if (validationError) {
+    return NextResponse.json({ error: validationError }, { status: 400 });
   }
   if (!locations) {
     return NextResponse.json({ error: 'Missing locations' }, { status: 400 });
