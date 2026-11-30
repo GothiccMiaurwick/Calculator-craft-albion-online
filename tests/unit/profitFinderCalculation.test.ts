@@ -36,16 +36,17 @@ function buildContext(itemIds: string[], materialIds: string[], index = 0): Find
     quotes[makeMarketPriceKey('west', 'blackMarket', blackMarket.city, 1, id)] = blackMarket;
   }
   const history: FinderCalculationContext['history'] = {};
-  for (const id of itemIds) {
+  for (const [itemIndex, id] of itemIds.entries()) {
     for (const city of [...CITIES, 'Black Market']) {
+      const historicalPrice = city === 'Black Market' ? 2_100_000 + (itemIndex % 5) * 4_019 : null;
       history[`west::${id}::${city}::1`] = [{
         item_id: id,
         location: city,
         quality: 1,
         data: [
-          { timestamp: '2026-11-27T12:00:00.000Z', avg_price: 1_000, item_count: 700 + index },
-          { timestamp: '2026-11-28T12:00:00.000Z', avg_price: 1_100, item_count: 900 + index },
-          { timestamp: '2026-11-29T11:00:00.000Z', avg_price: 1_200, item_count: 1_100 + index },
+          { timestamp: '2026-11-27T12:00:00.000Z', avg_price: historicalPrice ?? 1_000, item_count: 700 + index },
+          { timestamp: '2026-11-28T12:00:00.000Z', avg_price: historicalPrice ?? 1_100, item_count: 900 + index },
+          { timestamp: '2026-11-29T11:00:00.000Z', avg_price: historicalPrice ?? 1_200, item_count: 1_100 + index },
         ],
       }];
     }
@@ -78,6 +79,41 @@ function buildContext(itemIds: string[], materialIds: string[], index = 0): Find
   };
 }
 
+function findCandidate(id: string) {
+  for (const category of CATEGORIES) {
+    for (const subcategory of category.subcategories) {
+      for (const treeItem of subcategory.items) {
+        for (const enchants of Object.values(treeItem.tiers)) {
+          for (const item of Object.values(enchants)) {
+            if (item.id !== id) continue;
+            return {
+              item,
+              tier: Number(item.id.match(/^T(\d+)_/)?.[1]),
+              enchant: Number(item.id.match(/@(\d+)$/)?.[1] ?? 0),
+              treeItem,
+              categoryId: category.id,
+              subcategoryId: subcategory.id,
+              categoryName: category.name,
+              subcategoryName: subcategory.name,
+              treeName: treeItem.name,
+              searchText: treeItem.name.toLowerCase(),
+            };
+          }
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function removeItemQuotes(context: FinderCalculationContext, itemId: string) {
+  for (const [key, value] of Object.entries(context.allQuotes)) if (value.itemId === itemId) delete context.allQuotes[key];
+}
+
+function removeItemHistory(context: FinderCalculationContext, itemId: string) {
+  for (const key of Object.keys(context.history)) if (key.startsWith(`west::${itemId}::`)) delete context.history[key];
+}
+
 test('50 filas calculadas por el motor compartido mantienen hash de paridad', () => {
   const candidates = buildCandidates();
   assert.equal(candidates.length, 50);
@@ -105,4 +141,93 @@ test('un nuevo precio de material recalcula el costo y la antigüedad mostrada',
   const after = calculateFinderRowValues(candidate, { ...baseContext, allQuotes: updatedQuotes });
   assert.ok(after.materialCost > before.materialCost);
   assert.notEqual(after.materialUpdatedAt, before.materialUpdatedAt);
+});
+
+test('marca como atípico el Casco de guardatumbas T6.2 con la orden de Fort Sterling del ejemplo real', () => {
+  const candidate = findCandidate('T6_HEAD_PLATE_UNDEAD@2');
+  assert.ok(candidate);
+  const materials = getFallbackRecipe(candidate.item.id).map(({ id }) => id);
+  const context = buildContext([candidate.item.id], materials);
+  removeItemQuotes(context, candidate.item.id);
+  removeItemHistory(context, candidate.item.id);
+  context.sellDestination = 'royal';
+  context.history[`west::${candidate.item.id}::Fort Sterling::1`] = [{
+    item_id: candidate.item.id,
+    location: 'Fort Sterling',
+    quality: 1,
+    data: [{ timestamp: '2026-11-28T12:00:00.000Z', avg_price: 95_678, item_count: 100 }],
+  }];
+  const current = { ...quote(candidate.item.id, 'royal', 97_150_000), city: 'Fort Sterling' };
+  context.allQuotes[makeMarketPriceKey('west', 'royal', 'Fort Sterling', 1, candidate.item.id)] = current;
+  const row = calculateFinderRowValues(candidate, context);
+  assert.equal(row.priceWarning?.kind, 'atypical');
+  if (row.priceWarning?.kind !== 'atypical') return;
+  assert.equal(row.priceWarning.reference, 'history');
+  assert.equal(row.priceWarning.referencePrice, 95_678);
+  assert.ok(Math.abs(row.priceWarning.ratio - 1_015.4) < 0.1);
+  assert.equal(row.profitable, false);
+});
+
+test('una cotización normal con historial y ventas suficientes puede ser rentable', () => {
+  const candidate = findCandidate('T6_HEAD_PLATE_UNDEAD@2');
+  assert.ok(candidate);
+  const materials = getFallbackRecipe(candidate.item.id).map(({ id }) => id);
+  const context = buildContext([candidate.item.id], materials);
+  removeItemQuotes(context, candidate.item.id);
+  removeItemHistory(context, candidate.item.id);
+  context.sellDestination = 'royal';
+  context.history[`west::${candidate.item.id}::Fort Sterling::1`] = [{
+    item_id: candidate.item.id,
+    location: 'Fort Sterling',
+    quality: 1,
+    data: [{ timestamp: '2026-11-28T12:00:00.000Z', avg_price: 95_000, item_count: 100 }],
+  }];
+  context.allQuotes[makeMarketPriceKey('west', 'royal', 'Fort Sterling', 1, candidate.item.id)] = {
+    ...quote(candidate.item.id, 'royal', 100_000), city: 'Fort Sterling',
+  };
+  const row = calculateFinderRowValues(candidate, context);
+  assert.equal(row.priceWarning, undefined);
+  assert.equal(row.soldPerDay, 100);
+  assert.equal(row.profitable, true);
+});
+
+test('sin historial ni otras ciudades muestra Sin referencia y se excluye de rentables', () => {
+  const candidate = findCandidate('T6_HEAD_PLATE_UNDEAD@2');
+  assert.ok(candidate);
+  const materials = getFallbackRecipe(candidate.item.id).map(({ id }) => id);
+  const context = buildContext([candidate.item.id], materials);
+  removeItemQuotes(context, candidate.item.id);
+  context.history = {};
+  context.sellDestination = 'royal';
+  context.allQuotes[makeMarketPriceKey('west', 'royal', 'Fort Sterling', 1, candidate.item.id)] = {
+    ...quote(candidate.item.id, 'royal', 100_000), city: 'Fort Sterling',
+  };
+  const row = calculateFinderRowValues(candidate, context);
+  assert.equal(row.priceWarning?.kind, 'unreferenced');
+  assert.equal(row.profitable, false);
+});
+
+test('detecta un precio más de cinco veces la mediana fresca de otras ciudades', () => {
+  const candidate = findCandidate('T6_HEAD_PLATE_UNDEAD@2');
+  assert.ok(candidate);
+  const materials = getFallbackRecipe(candidate.item.id).map(({ id }) => id);
+  const context = buildContext([candidate.item.id], materials);
+  removeItemQuotes(context, candidate.item.id);
+  context.history = {};
+  context.quality = 'expected';
+  context.sellDestination = 'royal';
+  for (const quality of [1, 2, 3, 4, 5] as const) {
+    for (const [city, value] of [['Fort Sterling', 600_000], ['Caerleon', quality === 1 ? 100_000 : 10_000_000]] as const) {
+      context.allQuotes[makeMarketPriceKey('west', 'royal', city, quality, candidate.item.id)] = {
+        ...quote(candidate.item.id, 'royal', value), city, quality,
+      };
+    }
+  }
+  const row = calculateFinderRowValues(candidate, context);
+  assert.equal(row.saleCity, 'Fort Sterling');
+  assert.equal(row.priceWarning?.kind, 'atypical');
+  if (row.priceWarning?.kind !== 'atypical') return;
+  assert.equal(row.priceWarning.reference, 'cities');
+  assert.equal(row.priceWarning.referencePrice, 100_000);
+  assert.equal(row.priceWarning.ratio, 6);
 });

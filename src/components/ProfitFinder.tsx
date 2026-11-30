@@ -214,6 +214,11 @@ const FinderTableRow = memo(function FinderTableRow({
   const stale = row.quoteFreshness === 'stale';
   const isUseful = row.complete && row.salePrice !== null && row.salePrice > 0;
   const missingTitle = `${locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}${row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}`;
+  const priceWarningTitle = row.priceWarning?.kind === 'atypical'
+    ? (locale === 'es'
+      ? `Precio atípico: ${formatNumber(row.priceWarning.quotePrice)} · referencia ${row.priceWarning.reference === 'history' ? 'media ponderada de 40 días' : 'mediana de otras ciudades'} ${formatNumber(row.priceWarning.referencePrice)} · ${formatNumber(row.priceWarning.ratio, { maximumFractionDigits: 1 })}× · ${row.priceWarning.city} · calidad ${row.priceWarning.quality}`
+      : `Atypical price: ${formatNumber(row.priceWarning.quotePrice)} · reference ${row.priceWarning.reference === 'history' ? '40-day weighted average' : 'other-city median'} ${formatNumber(row.priceWarning.referencePrice)} · ${formatNumber(row.priceWarning.ratio, { maximumFractionDigits: 1 })}× · ${row.priceWarning.city} · quality ${row.priceWarning.quality}`)
+    : locale === 'es' ? 'Sin referencia: faltan historial de 40 días y cotizaciones frescas de otras ciudades.' : 'No reference: 40-day history and fresh quotes from other cities are unavailable.';
 
   return <div className={styles.rowWrap}>
     <button className={styles.tableRow} onClick={() => onToggle(itemId)} aria-expanded={expanded}>
@@ -225,6 +230,8 @@ const FinderTableRow = memo(function FinderTableRow({
           <span className={styles.rowBadges}>
             {!row.complete && <span className={styles.rowWarning} title={missingTitle} aria-label={locale === 'es' ? 'Faltan precios' : 'Missing prices'}><AlertTriangle size={12} />{locale === 'es' ? 'Faltan precios' : 'Missing prices'}</span>}
             {row.partialQuality && <span className={styles.rowPartial} title={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'} aria-label={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}><Sparkles size={12} />{locale === 'es' ? 'Estimado parcial' : 'Partial estimate'}</span>}
+            {row.priceWarning?.kind === 'atypical' && <span className={styles.rowAnomaly} title={priceWarningTitle} aria-label={locale === 'es' ? 'Precio atípico' : 'Atypical price'}>{locale === 'es' ? 'Precio atípico' : 'Atypical price'}</span>}
+            {row.priceWarning?.kind === 'unreferenced' && <span className={styles.rowUnreferenced} title={priceWarningTitle} aria-label={locale === 'es' ? 'Sin referencia' : 'No reference'}>{locale === 'es' ? 'Sin referencia' : 'No reference'}</span>}
           </span>
         </span>
       </span>
@@ -875,6 +882,7 @@ export default function ProfitFinder() {
   }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContextVersion]);
   const rows = useMemo(() => hasNarrowingFilter ? priorityRows : [...priorityRows, ...backgroundRows], [hasNarrowingFilter, priorityRows, backgroundRows]);
 
+  // Request history before the Sold/day gate: it is required to determine whether a positive candidate is rentable.
   const eligibleHistoryRequests = useMemo(() => rows
     .filter((row) => row.complete && row.salePrice !== null && row.salePrice > 0 && row.profit > 0 && row.market && row.saleCity)
     .map((row) => ({

@@ -78,6 +78,8 @@
 .listMeta > span, .listMeta p { margin: 0; color: var(--text-muted); font-size: 9px; white-space: nowrap; }
 .listMeta p { overflow: hidden; text-overflow: ellipsis; }
 .metaProfit { color: var(--green, #4f8f38) !important; font-weight: 800; }
+.profitDisclaimer { flex: 0 0 auto; color: var(--text-muted); cursor: help; }
+.emptyQuoteNotice { color: var(--orange, #a06f11) !important; font-weight: 750; }
 .progressInline { min-width: 140px; flex: 1 1 180px; display: flex; align-items: center; gap: 7px; }
 .progressLine { height: 4px; min-width: 35px; flex: 1 1 auto; overflow: hidden; border-radius: 999px; background: var(--surface-2, var(--surface)); }
 .progressLine span { display: block; height: 100%; border-radius: inherit; background: var(--primary); transform-origin: left center; }
@@ -107,6 +109,9 @@
 .rowWarning, .rowPartial { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm, 3px); cursor: help; }
 .rowWarning { color: var(--red, #db476d); background: rgba(var(--red-rgb, 219, 71, 109), .1); }
 .rowPartial { color: var(--orange, #a06f11); background: rgba(var(--orange-rgb, 160, 111, 17), .1); }
+.rowAnomaly, .rowUnreferenced { max-width: 100px; min-height: 16px; display: inline-flex; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm, 3px); cursor: help; font-size: 7px; font-weight: 800; line-height: 1.1; white-space: normal; }
+.rowAnomaly { color: var(--red, #db476d); background: rgba(var(--red-rgb, 219, 71, 109), .12); }
+.rowUnreferenced { color: var(--text-muted); background: var(--surface-2, var(--surface)); }
 .profitCell, .materialCell, .saleCell, .soldCell { display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; }
 .profitCell strong { font-size: 11px; font-weight: 850; }
 .profitCell small, .materialCell small, .saleCell small, .soldCell small { color: var(--text-muted); font-size: 8px; font-weight: 700; }

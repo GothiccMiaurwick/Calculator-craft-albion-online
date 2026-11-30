@@ -39,7 +39,12 @@ export type FinderRow = {
   partialQuality: boolean;
   profitable: boolean;
   quoteFreshness: ReturnType<typeof getPriceFreshness>;
+  priceWarning?: PriceWarning;
 };
+
+export type PriceWarning =
+  | { kind: 'atypical'; quotePrice: number; referencePrice: number; ratio: number; reference: 'history' | 'cities'; city: string; quality: number }
+  | { kind: 'unreferenced' };
 
 export type FinderRowValues = Omit<FinderRow, 'candidate'>;
 export type FinderCalculationContext = {
@@ -88,12 +93,93 @@ export type FinderConfigValues = {
 
 const BLACK_MARKET = 'Black Market';
 const QUALITY_VALUES = [1, 2, 3, 4, 5] as const;
+export const MIN_SOLD_PER_DAY = 1;
+const ANOMALY_HISTORY_WINDOW_DAYS = 40;
 function priceKey(itemId: string, market: MarketDestination, city: string, quality: number, server: Server) {
   return makeMarketPriceKey(server, market, city, quality, itemId);
 }
 function withinAge(timestamp: string | undefined, days: number, now: number) {
   const parsed = parseMarketTimestamp(timestamp);
   return parsed !== null && parsed <= now + 5 * 60_000 && now - parsed <= days * 24 * 60 * 60_000;
+}
+
+function getWeightedHistoryAverage(entries: HistoryEntry[], city: string, quality: number, now: number) {
+  const earliest = now - ANOMALY_HISTORY_WINDOW_DAYS * 24 * 60 * 60_000;
+  let weightedTotal = 0;
+  let totalCount = 0;
+  for (const entry of entries) {
+    if (entry.location !== city || entry.quality !== quality) continue;
+    for (const point of entry.data ?? []) {
+      const timestamp = parseMarketTimestamp(point.timestamp);
+      if (timestamp === null || timestamp < earliest || timestamp > now + 5 * 60_000
+        || !Number.isFinite(point.avg_price) || point.avg_price <= 0
+        || !Number.isFinite(point.item_count) || point.item_count <= 0) continue;
+      weightedTotal += point.avg_price * point.item_count;
+      totalCount += point.item_count;
+    }
+  }
+  return totalCount > 0 ? weightedTotal / totalCount : null;
+}
+
+function getMedianOtherCityPrice(
+  allQuotes: ScopedMarketQuotes,
+  itemId: string,
+  city: string,
+  quality: number,
+  server: Server,
+  maxAgeDays: number,
+  now: number,
+) {
+  const byCity = new Map<string, number>();
+  for (const quote of Object.values(allQuotes)) {
+    if (quote.server !== server || quote.market !== 'royal' || quote.side !== 'sell'
+      || quote.itemId !== itemId || quote.quality !== quality || quote.city === city
+      || !CITIES.includes(quote.city) || !withinAge(quote.updatedAt, maxAgeDays, now)) continue;
+    const previous = byCity.get(quote.city);
+    if (previous === undefined || quote.value < previous) byCity.set(quote.city, quote.value);
+  }
+  const values = [...byCity.values()].sort((a, b) => a - b);
+  if (!values.length) return null;
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+}
+
+function getPriceWarning(
+  itemId: string,
+  market: MarketDestination,
+  city: string,
+  displayedPrice: number,
+  selectedQuality: FinderCalculationContext['quality'],
+  context: FinderCalculationContext,
+): PriceWarning | undefined {
+  if (!(displayedPrice > 0)) return undefined;
+  const { allQuotes, history, server, maxAgeDays, now } = context;
+  const relevantQualities = selectedQuality === 'expected'
+    ? QUALITY_VALUES
+    : [Number(selectedQuality) as 1 | 2 | 3 | 4 | 5];
+  let referenceFound = false;
+  for (const q of relevantQualities) {
+    const quote = market === 'blackMarket'
+      ? allQuotes[priceKey(itemId, 'blackMarket', BLACK_MARKET, q, server)]
+      : allQuotes[priceKey(itemId, 'royal', city, q, server)];
+    const quotePrice = quote?.value ?? (relevantQualities.length === 1 ? displayedPrice : 0);
+    if (!(quotePrice > 0)) continue;
+    const historyAverage = getWeightedHistoryAverage(history[`${server}::${itemId}::${city}::${q}`] ?? [], city, q, now);
+    const cityMedian = getMedianOtherCityPrice(allQuotes, itemId, city, q, server, maxAgeDays, now);
+    const references = [
+      historyAverage === null ? null : { value: historyAverage, kind: 'history' as const, multiplier: 10 },
+      cityMedian === null ? null : { value: cityMedian, kind: 'cities' as const, multiplier: 5 },
+    ].filter((value): value is { value: number; kind: 'history' | 'cities'; multiplier: number } => value !== null && value.value > 0);
+    if (!references.length) continue;
+    referenceFound = true;
+    for (const reference of references) {
+      const ratio = quotePrice / reference.value;
+      if (ratio > reference.multiplier) {
+        return { kind: 'atypical', quotePrice, referencePrice: reference.value, ratio, reference: reference.kind, city, quality: q };
+      }
+    }
+  }
+  return referenceFound ? undefined : { kind: 'unreferenced' };
 }
 
 export function calculateFinderRowValues(
@@ -244,6 +330,9 @@ export function calculateFinderRowValues(
       : calculateAverageSoldPerDay(historyEntries, winningCity, typeof quality === 'number' ? quality : 1);
     const saleUpdatedAt = winningSale?.updatedAt ?? '';
     const quoteFreshness = withinAge(saleUpdatedAt, maxAgeDays, now) ? getPriceFreshness(saleUpdatedAt, now) : 'stale';
+    const priceWarning = winningSale && winner
+      ? getPriceWarning(item.id, winner, winningCity, winningSale.price, quality, context)
+      : undefined;
     const materialUpdatedAt = materialTimestamps.sort((a, b) => (parseMarketTimestamp(a) ?? Infinity) - (parseMarketTimestamp(b) ?? Infinity))[0] ?? '';
     return {
       market: winner,
@@ -260,7 +349,11 @@ export function calculateFinderRowValues(
       complete,
       missingMaterials: costResult.missingMaterials,
       partialQuality,
-      profitable: Boolean(winningResult && winningResult.gananciaNeta > 0 && winningResult.isComplete && !partialQuality && quoteFreshness !== 'stale' && quoteFreshness !== 'missing'),
+      profitable: Boolean(winningResult && winningResult.gananciaNeta > 0 && winningResult.isComplete && !partialQuality
+        && quoteFreshness !== 'stale' && quoteFreshness !== 'missing'
+        && sold.average !== null && sold.average >= MIN_SOLD_PER_DAY
+        && priceWarning?.kind !== 'atypical' && priceWarning?.kind !== 'unreferenced'),
       quoteFreshness,
+      ...(priceWarning ? { priceWarning } : {}),
     };
 }
