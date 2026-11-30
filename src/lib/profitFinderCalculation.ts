@@ -130,15 +130,13 @@ function getMedianOtherCityPrice(
   maxAgeDays: number,
   now: number,
 ) {
-  const byCity = new Map<string, number>();
-  for (const quote of Object.values(allQuotes)) {
-    if (quote.server !== server || quote.market !== 'royal' || quote.side !== 'sell'
-      || quote.itemId !== itemId || quote.quality !== quality || quote.city === city
-      || !CITIES.includes(quote.city) || !withinAge(quote.updatedAt, maxAgeDays, now)) continue;
-    const previous = byCity.get(quote.city);
-    if (previous === undefined || quote.value < previous) byCity.set(quote.city, quote.value);
+  const values: number[] = [];
+  for (const otherCity of CITIES) {
+    if (otherCity === city) continue;
+    const quote = allQuotes[priceKey(itemId, 'royal', otherCity, quality, server)];
+    if (quote?.side === 'sell' && quote.value > 0 && withinAge(quote.updatedAt, maxAgeDays, now)) values.push(quote.value);
   }
-  const values = [...byCity.values()].sort((a, b) => a - b);
+  values.sort((a, b) => a - b);
   if (!values.length) return null;
   const middle = Math.floor(values.length / 2);
   return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
