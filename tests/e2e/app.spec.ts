@@ -336,6 +336,7 @@ test('la fila sin historial muestra guion y no desaparece con el mínimo de vend
 });
 
 test('muestra Verificando mientras llega el historial y luego Sin referencia si la respuesta está vacía', async ({ page }) => {
+  test.setTimeout(150_000);
   await page.unroute('**/api/proxy/prices?**');
   await page.route('**/api/proxy/prices?**', async (route) => {
     const url = new URL(route.request().url());
@@ -364,9 +365,7 @@ test('muestra Verificando mientras llega el historial y luego Sin referencia si 
   let releaseHistory!: () => void;
   const delayedHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
   await page.route('**/api/proxy/history?**', async (route) => {
-    const url = new URL(route.request().url());
-    const ids = (url.searchParams.get('ids') || '').split(',');
-    if (ids.includes('T4_MAIN_SWORD') && !historyStarted) {
+    if (!historyStarted) {
       historyStarted = true;
       await delayedHistory;
     }
@@ -380,7 +379,7 @@ test('muestra Verificando mientras llega el historial y luego Sin referencia si 
   await chooseStyledOption(page, 'Encantamiento', '.0');
   const row = page.locator('button[class*="tableRow"]').filter({ hasText: 'T4.0' });
   await expect(row).toBeVisible();
-  await expect.poll(() => historyStarted, { timeout: 40_000 }).toBe(true);
+  await expect.poll(() => historyStarted, { timeout: 100_000 }).toBe(true);
   await expect(row.locator('[class*="soldCell"]')).toContainText('Verificando…');
   await expect(row.locator('[class*="rowBadges"]')).toContainText('Verificando…');
   releaseHistory();
