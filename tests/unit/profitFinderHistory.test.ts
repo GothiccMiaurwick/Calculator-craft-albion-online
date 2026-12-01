@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   HISTORY_PRIORITY_COUNT,
+  calculateDailyPotential,
   compareVerifiedRowsFirst,
+  hasFewSalesDays,
   historyReferencePresentation,
   historyResponseStatus,
   historyVerificationKey,
@@ -15,7 +17,7 @@ import type { FinderRowValues } from '../../src/lib/profitFinderCalculation';
 function row(overrides: Partial<FinderRowValues> = {}) {
   return {
     market: 'royal', salePrice: 100, saleCity: 'Fort Sterling', saleUpdatedAt: '', materialCost: 50,
-    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7,
+    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7, soldDaysWithSales: 3, soldTotalUnits: 14,
     complete: true, missingMaterials: [], partialQuality: false, profitable: true,
     quoteFreshness: 'fresh', ...overrides,
   } as FinderRowValues;
@@ -23,10 +25,20 @@ function row(overrides: Partial<FinderRowValues> = {}) {
 
 test('solo verifica filas completas, con historial y ventas suficientes y sin anomalía', () => {
   assert.equal(isVerifiedFinderRow(row()), true);
+  assert.equal(isVerifiedFinderRow(row({ soldDaysWithSales: 3 })), true);
+  assert.equal(isVerifiedFinderRow(row({ soldDaysWithSales: 2 })), false);
+  assert.equal(hasFewSalesDays(row({ soldDaysWithSales: 2 })), true);
+  assert.equal(hasFewSalesDays(row({ soldDaysWithSales: 3 })), false);
   assert.equal(isVerifiedFinderRow(row({ complete: false })), false);
   assert.equal(isVerifiedFinderRow(row({ soldPerDay: null })), false);
   assert.equal(isVerifiedFinderRow(row({ soldPerDay: 0.5 })), false);
   assert.equal(isVerifiedFinderRow(row({ priceWarning: { kind: 'atypical', quotePrice: 100, referencePrice: 1, ratio: 100, reference: 'history', city: 'Fort Sterling', quality: 1 } })), false);
+});
+
+test('potencial diario es estimativo y limita el volumen usado a diez unidades diarias', () => {
+  assert.equal(calculateDailyPotential(2_000, 2), 4_000);
+  assert.equal(calculateDailyPotential(2_000, 12), 20_000);
+  assert.equal(calculateDailyPotential(2_000, null), null);
 });
 
 test('orden por beneficio prioriza filas verificadas aunque la fila pendiente gane más', () => {

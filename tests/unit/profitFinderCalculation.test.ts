@@ -122,7 +122,7 @@ test('50 filas calculadas por el motor compartido mantienen hash de paridad', ()
   const baseContext = buildContext(ids, materialIds);
   const rows = candidates.map((candidate, index) => calculateFinderRowValues(candidate, { ...baseContext, premium: index % 2 === 0 }));
   const checksum = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-  assert.equal(checksum, '493ae90a688b183db02755b511443159eb75b2ee98a833ed7deeacfce8db215e');
+  assert.equal(checksum, 'f68afa52bf6a178349b484b3ed37040c6c27be7cc6258c17427499043a5ceb13');
 });
 
 test('un nuevo precio de material recalcula el costo y la antigüedad mostrada', () => {
@@ -207,7 +207,7 @@ test('una cotización normal con historial y ventas suficientes puede ser rentab
     item_id: candidate.item.id,
     location: 'Fort Sterling',
     quality: 1,
-    data: [{ timestamp: '2026-11-28T12:00:00.000Z', avg_price: 95_000, item_count: 100 }],
+    data: [30, 30, 240].map((item_count, index) => ({ timestamp: `2026-11-${String(26 + index).padStart(2, '0')}T12:00:00.000Z`, avg_price: 95_000, item_count })),
   }];
   context.allQuotes[makeMarketPriceKey('west', 'royal', 'Fort Sterling', 1, candidate.item.id)] = {
     ...quote(candidate.item.id, 'royal', 100_000), city: 'Fort Sterling',
@@ -215,6 +215,7 @@ test('una cotización normal con historial y ventas suficientes puede ser rentab
   const row = calculateFinderRowValues(candidate, context);
   assert.equal(row.priceWarning, undefined);
   assert.equal(row.soldPerDay, 100);
+  assert.equal(row.soldDaysWithSales, 3);
   assert.equal(row.profitable, true);
 });
 

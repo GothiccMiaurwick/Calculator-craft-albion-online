@@ -331,7 +331,7 @@ test('Sold / day promedia volumen en los siete días reales con historial', () =
     })),
   }];
 
-  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 40, days: 7 });
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 40, days: 7, daysWithSales: 7, totalUnits: 280 });
 });
 
 test('Sold / day divide entre los días disponibles y no entre siete fijos', () => {
@@ -346,7 +346,7 @@ test('Sold / day divide entre los días disponibles y no entre siete fijos', () 
     })),
   }];
 
-  assert.deepEqual(calculateAverageSoldPerDay(history, 'Lymhurst'), { average: 24, days: 3 });
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Lymhurst'), { average: 24, days: 3, daysWithSales: 3, totalUnits: 72 });
 });
 
 test('Sold / day devuelve ausencia explícita si no hay historial para esa ciudad', () => {
@@ -357,7 +357,7 @@ test('Sold / day devuelve ausencia explícita si no hay historial para esa ciuda
     data: [],
   }];
 
-  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: null, days: 0 });
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: null, days: 0, daysWithSales: 0, totalUnits: 0 });
 });
 
 test('Sold / day solo usa la ciudad indicada por la fila aunque haya varias ciudades', () => {
@@ -385,7 +385,27 @@ test('Sold / day solo usa la ciudad indicada por la fila aunque haya varias ciud
     },
   ];
 
-  assert.deepEqual(calculateAverageSoldPerDay(history, 'Black Market'), { average: 10, days: 2 });
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Black Market'), { average: 10, days: 2, daysWithSales: 2, totalUnits: 20 });
+});
+
+test('Sold / day 1 con una venta en un solo día informa que hubo ventas en 1 día', () => {
+  const history = [{ item_id: 'T4_ITEM', location: 'Bridgewatch', quality: 1, data: [{ timestamp: '2026-11-01T00:00:00Z', avg_price: 10, item_count: 1 }] }];
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 1, days: 1, daysWithSales: 1, totalUnits: 1 });
+});
+
+test('Sold / day 1 con ventas en los siete días distingue su cobertura completa', () => {
+  const history = [{ item_id: 'T4_ITEM', location: 'Bridgewatch', quality: 1, data: Array.from({ length: 7 }, (_, index) => ({ timestamp: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00Z`, avg_price: 10, item_count: 1 })) }];
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 1, days: 7, daysWithSales: 7, totalUnits: 7 });
+});
+
+test('Sold / day cuenta solo los días de la ventana que tuvieron ventas', () => {
+  const history = [{ item_id: 'T4_ITEM', location: 'Bridgewatch', quality: 1, data: [0, 0, 1, 0, 1, 0, 1].map((item_count, index) => ({ timestamp: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00Z`, avg_price: 10, item_count })) }];
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 3 / 7, days: 7, daysWithSales: 3, totalUnits: 3 });
+});
+
+test('Sold / day limita los días de cobertura a la ventana más reciente sin cambiar el promedio', () => {
+  const history = [{ item_id: 'T4_ITEM', location: 'Bridgewatch', quality: 1, data: Array.from({ length: 8 }, (_, index) => ({ timestamp: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00Z`, avg_price: 10, item_count: index < 7 ? 1 : 0 })) }];
+  assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 7 / 8, days: 8, daysWithSales: 6, totalUnits: 7 });
 });
 
 test('suma del planificador coincide con el beneficio de sus filas configuradas', () => {

@@ -118,6 +118,8 @@ export interface HistoryEntry {
 export interface AverageSoldPerDay {
   average: number | null;
   days: number;
+  daysWithSales: number;
+  totalUnits: number;
 }
 
 /** Averages volume over distinct UTC dates that have a valid history point for one location. */
@@ -125,6 +127,7 @@ export function calculateAverageSoldPerDay(
   history: HistoryEntry[],
   location: string,
   quality = 1,
+  windowDays = 7,
 ): AverageSoldPerDay {
   const volumeByDay = new Map<string, number>();
   for (const entry of history) {
@@ -138,9 +141,16 @@ export function calculateAverageSoldPerDay(
   }
 
   const days = volumeByDay.size;
-  if (days === 0) return { average: null, days: 0 };
+  if (days === 0) return { average: null, days: 0, daysWithSales: 0, totalUnits: 0 };
   const total = [...volumeByDay.values()].reduce((sum, count) => sum + count, 0);
-  return { average: total / days, days };
+  // AODP can return eight UTC date buckets for a rolling seven-day request.
+  // Keep only the newest requested buckets for coverage, without changing the
+  // existing average or total-units calculation.
+  const daysWithSales = [...volumeByDay.entries()]
+    .sort(([left], [right]) => right.localeCompare(left))
+    .slice(0, Math.max(0, Math.floor(windowDays)))
+    .filter(([, count]) => count > 0).length;
+  return { average: total / days, days, daysWithSales, totalUnits: total };
 }
 
 export function formatPriceAge(timestamp: string | undefined, locale: 'es' | 'en') {

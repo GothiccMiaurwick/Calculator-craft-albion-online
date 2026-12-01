@@ -1,4 +1,4 @@
-import { MIN_SOLD_PER_DAY, type FinderRowValues } from './profitFinderCalculation';
+import { MIN_DAYS_WITH_SALES, MIN_SOLD_PER_DAY, type FinderRowValues } from './profitFinderCalculation';
 
 export const HISTORY_PRIORITY_COUNT = 200;
 
@@ -7,11 +7,22 @@ export type HistoryReferenceKind = 'atypical' | 'unreferenced' | undefined;
 export type HistoryPresentation = 'verifying' | 'unreferenced' | 'none';
 export type SoldDayPresentation = 'value' | 'verifying' | 'empty';
 
-export function isVerifiedFinderRow(row: Pick<FinderRowValues, 'complete' | 'soldPerDay' | 'priceWarning'>) {
+export function isVerifiedFinderRow(row: Pick<FinderRowValues, 'complete' | 'soldPerDay' | 'soldDaysWithSales' | 'priceWarning'>) {
   return row.complete
     && row.soldPerDay !== null
     && row.soldPerDay >= MIN_SOLD_PER_DAY
+    && row.soldDaysWithSales >= MIN_DAYS_WITH_SALES
     && row.priceWarning?.kind !== 'atypical';
+}
+
+export function hasFewSalesDays(row: Pick<FinderRowValues, 'soldPerDay' | 'soldDaysWithSales'>) {
+  return row.soldPerDay !== null
+    && row.soldPerDay >= MIN_SOLD_PER_DAY
+    && row.soldDaysWithSales < MIN_DAYS_WITH_SALES;
+}
+
+export function calculateDailyPotential(profit: number, soldPerDay: number | null) {
+  return soldPerDay === null ? null : profit * Math.min(soldPerDay, 10);
 }
 
 export function compareVerifiedRowsFirst(left: FinderRowValues, right: FinderRowValues) {

@@ -34,6 +34,8 @@ export type FinderRow = {
   focusCost: number;
   soldPerDay: number | null;
   soldDays: number;
+  soldDaysWithSales: number;
+  soldTotalUnits: number;
   complete: boolean;
   missingMaterials: string[];
   partialQuality: boolean;
@@ -71,6 +73,7 @@ export type FinderCalculationContext = {
   sellDestination: 'royal' | 'blackMarket' | 'best';
   locale: 'es' | 'en';
   maxAgeDays: number;
+  soldWindowDays?: number;
   now: number;
 };
 export type FinderConfigValues = {
@@ -94,6 +97,7 @@ export type FinderConfigValues = {
 const BLACK_MARKET = 'Black Market';
 const QUALITY_VALUES = [1, 2, 3, 4, 5] as const;
 export const MIN_SOLD_PER_DAY = 1;
+export const MIN_DAYS_WITH_SALES = 3;
 const ANOMALY_HISTORY_WINDOW_DAYS = 40;
 function priceKey(itemId: string, market: MarketDestination, city: string, quality: number, server: Server) {
   return makeMarketPriceKey(server, market, city, quality, itemId);
@@ -324,8 +328,8 @@ export function calculateFinderRowValues(
     const winningCity = winningSale?.city || city;
     const historyEntries = history[`${server}::${item.id}::${winningCity}::${typeof quality === 'number' ? quality : 1}`] ?? [];
     const sold = winningCity === BLACK_MARKET
-      ? calculateAverageSoldPerDay(historyEntries, BLACK_MARKET, typeof quality === 'number' ? quality : 1)
-      : calculateAverageSoldPerDay(historyEntries, winningCity, typeof quality === 'number' ? quality : 1);
+      ? calculateAverageSoldPerDay(historyEntries, BLACK_MARKET, typeof quality === 'number' ? quality : 1, context.soldWindowDays ?? 7)
+      : calculateAverageSoldPerDay(historyEntries, winningCity, typeof quality === 'number' ? quality : 1, context.soldWindowDays ?? 7);
     const saleUpdatedAt = winningSale?.updatedAt ?? '';
     const quoteFreshness = withinAge(saleUpdatedAt, maxAgeDays, now) ? getPriceFreshness(saleUpdatedAt, now) : 'stale';
     const priceWarning = winningSale && winner && winningSale.price !== null
@@ -344,12 +348,15 @@ export function calculateFinderRowValues(
       focusCost: getAdjustedFocusCost(item, tier, enchant, activeSpecs),
       soldPerDay: sold.average,
       soldDays: sold.days,
+      soldDaysWithSales: sold.daysWithSales,
+      soldTotalUnits: sold.totalUnits,
       complete,
       missingMaterials: costResult.missingMaterials,
       partialQuality,
       profitable: Boolean(winningResult && winningResult.gananciaNeta > 0 && winningResult.isComplete && !partialQuality
         && quoteFreshness !== 'stale' && quoteFreshness !== 'missing'
         && sold.average !== null && sold.average >= MIN_SOLD_PER_DAY
+        && sold.daysWithSales >= MIN_DAYS_WITH_SALES
         && priceWarning?.kind !== 'atypical' && priceWarning?.kind !== 'unreferenced'),
       quoteFreshness,
       ...(priceWarning ? { priceWarning } : {}),
