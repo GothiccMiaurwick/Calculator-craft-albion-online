@@ -168,6 +168,33 @@ test('marca como atípico el Casco de guardatumbas T6.2 con la orden de Fort Ste
   assert.equal(row.profitable, false);
 });
 
+test('marca como atípico un caso sintético con precio 15 veces la media ponderada de 40 días', () => {
+  const candidate = findCandidate('T6_HEAD_PLATE_UNDEAD@2');
+  assert.ok(candidate);
+  const materials = getFallbackRecipe(candidate.item.id).map(({ id }) => id);
+  const context = buildContext([candidate.item.id], materials);
+  removeItemQuotes(context, candidate.item.id);
+  removeItemHistory(context, candidate.item.id);
+  context.sellDestination = 'royal';
+  context.history[`west::${candidate.item.id}::Fort Sterling::1`] = [{
+    item_id: candidate.item.id,
+    location: 'Fort Sterling',
+    quality: 1,
+    data: [{ timestamp: '2026-11-28T12:00:00.000Z', avg_price: 100_000, item_count: 100 }],
+  }];
+  context.allQuotes[makeMarketPriceKey('west', 'royal', 'Fort Sterling', 1, candidate.item.id)] = {
+    ...quote(candidate.item.id, 'royal', 1_500_000), city: 'Fort Sterling',
+  };
+
+  const row = calculateFinderRowValues(candidate, context);
+  assert.equal(row.priceWarning?.kind, 'atypical');
+  if (row.priceWarning?.kind !== 'atypical') return;
+  assert.equal(row.priceWarning.reference, 'history');
+  assert.equal(row.priceWarning.referencePrice, 100_000);
+  assert.equal(row.priceWarning.ratio, 15);
+  assert.equal(row.profitable, false);
+});
+
 test('una cotización normal con historial y ventas suficientes puede ser rentable', () => {
   const candidate = findCandidate('T6_HEAD_PLATE_UNDEAD@2');
   assert.ok(candidate);
