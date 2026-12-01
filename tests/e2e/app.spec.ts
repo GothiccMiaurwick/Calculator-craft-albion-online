@@ -7,6 +7,11 @@ async function chooseStyledOption(page: Page, label: string, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
+async function showUnverifiedRows(page: Page) {
+  const verifiedOnly = page.getByRole('checkbox', { name: /Solo verificados/i });
+  if (await verifiedOnly.isChecked()) await verifiedOnly.uncheck();
+}
+
 async function installMarketFixtures(page: Page) {
   const events: BrowserEvents = { console: [], page: [], requests: [], responses: [] };
   (page as Page & { qaEvents?: BrowserEvents }).qaEvents = events;
@@ -136,6 +141,7 @@ test.afterEach(async ({ page }, testInfo) => {
 
 test('la pantalla inicial es el buscador global y permite abrir un objeto en la calculadora', async ({ page }) => {
   await page.goto('/');
+  await showUnverifiedRows(page);
   await expect(page.getByRole('heading', { name: /Buscador de beneficios de crafteo/i })).toBeVisible();
   await page.getByPlaceholder('Buscar objeto…').fill('gran martillo');
   const firstResult = page.locator('button[class*="tableRow"]').first();
@@ -148,6 +154,7 @@ test('la pantalla inicial es el buscador global y permite abrir un objeto en la 
 test('el buscador se mantiene usable y sin scroll horizontal en varios anchos', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/');
+  await showUnverifiedRows(page);
   const tableHeader = page.locator('[class*="tableHeader"]');
   const rows = page.locator('button[class*="tableRow"]');
   await expect(tableHeader).toBeVisible();
@@ -181,6 +188,7 @@ test('el buscador se mantiene usable y sin scroll horizontal en varios anchos', 
 test('el buscador crea un Web Worker y sigue aceptando filtros durante el cálculo', async ({ page }) => {
   await instrumentFinderWorker(page);
   await page.goto('/');
+  await showUnverifiedRows(page);
   await expect.poll(() => page.evaluate(() => (window as Window & { __profitFinderWorkerStarts?: number }).__profitFinderWorkerStarts ?? 0)).toBeGreaterThan(0);
   const search = page.getByPlaceholder('Buscar objeto…');
   await search.fill('gran martillo');
@@ -291,6 +299,7 @@ test('badges de precios faltantes y estimación parcial se ven en la fila sin ex
   });
 
   await page.goto('/');
+  await showUnverifiedRows(page);
   await page.locator('input[placeholder="Buscar objeto…"]').fill('patas de oso');
   await chooseStyledOption(page, 'Tier', 'T8');
   await chooseStyledOption(page, 'Encantamiento', '.2');
@@ -312,6 +321,7 @@ test('badges de precios faltantes y estimación parcial se ven en la fila sin ex
 
 test('la fila sin historial muestra guion y no desaparece con el mínimo de vendidos', async ({ page }) => {
   await page.goto('/');
+  await showUnverifiedRows(page);
   await page.locator('input[placeholder="Buscar objeto…"]').fill('espada ancha');
   await chooseStyledOption(page, 'Tier', 'T5');
   await chooseStyledOption(page, 'Encantamiento', '.1');
@@ -364,6 +374,7 @@ test('muestra Verificando mientras llega el historial y luego Sin referencia si 
   });
 
   await page.goto('/');
+  await showUnverifiedRows(page);
   await page.locator('input[placeholder="Buscar objeto…"]').fill('espada ancha');
   await chooseStyledOption(page, 'Tier', 'T4');
   await chooseStyledOption(page, 'Encantamiento', '.0');
@@ -375,6 +386,20 @@ test('muestra Verificando mientras llega el historial y luego Sin referencia si 
   releaseHistory();
   await expect(row.locator('[class*="soldCell"]')).toContainText('—');
   await expect(row.locator('[class*="rowBadges"]')).toContainText('Sin referencia');
+});
+
+test('Solo verificados está activo por defecto y el interruptor muestra u oculta filas pendientes', async ({ page }) => {
+  await page.goto('/');
+  const verifiedOnly = page.getByRole('checkbox', { name: /Solo verificados/i });
+  await expect(verifiedOnly).toBeChecked();
+  const rows = page.locator('button[class*="tableRow"]');
+  await expect(page.locator('[class*="hiddenCount"]')).toContainText('filas ocultas');
+  await verifiedOnly.uncheck();
+  await expect(rows.first()).toBeVisible();
+  await expect(page.locator('[class*="hiddenCount"]')).toHaveCount(0);
+  await verifiedOnly.check();
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator('[class*="hiddenCount"]')).toContainText('filas ocultas');
 });
 
 test('busca un item, carga su cotización, muestra edades API y cambia tiers/encantamientos', async ({ page }) => {
