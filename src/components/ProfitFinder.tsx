@@ -17,6 +17,7 @@ import { readBrowserMarketSnapshot, writeBrowserMarketSnapshot } from '@/lib/bro
 import { MarketRequestError } from '@/lib/marketRequest';
 import type { HistoryEntry } from '@/lib/api';
 import { calculateFinderRowValues, type FinderCalculationContext, type FinderCandidate, type FinderRow } from '@/lib/profitFinderCalculation';
+import { HISTORY_PRIORITY_COUNT, historyReferencePresentation, historyResponseStatus, historyVerificationKey, soldDayPresentation, sortHistoryCandidates, type HistoryVerificationStatus } from '@/lib/profitFinderHistory';
 import StyledSelect from './StyledSelect';
 import styles from './ProfitFinder.module.css';
 
@@ -40,7 +41,9 @@ type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'm
 type SortDirection = 'asc' | 'desc';
 type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; emptyQuoteCount: number; hasCachedData: boolean; lastSuccessAt: number | null };
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
-type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: Array<{ itemId: string; city: string; quality: number }> } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
+type HistoryCandidate = { server: Server; itemId: string; city: string; quality: number; profit: number };
+type HistoryRequest = HistoryCandidate & { key: string };
+type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: HistoryCandidate[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
 type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onDone: () => void; onError: () => void };
 type WorkerViewState = { ready: boolean; rows: FinderRow[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: FinderRow | null };
 
@@ -197,6 +200,7 @@ type FinderTableRowProps = {
   locale: 'es' | 'en';
   expanded: boolean;
   loadActive: boolean;
+  historyStatus?: HistoryVerificationStatus;
   selectedReturnRate: number;
   onToggle: (itemId: string) => void;
   onOpenCalculator: (row: FinderRow) => void;
@@ -207,6 +211,7 @@ const FinderTableRow = memo(function FinderTableRow({
   locale,
   expanded,
   loadActive,
+  historyStatus,
   selectedReturnRate,
   onToggle,
   onOpenCalculator,
@@ -214,6 +219,8 @@ const FinderTableRow = memo(function FinderTableRow({
   const itemId = row.candidate.item.id;
   const stale = row.quoteFreshness === 'stale';
   const isUseful = row.complete && row.salePrice !== null && row.salePrice > 0;
+  const referencePresentation = historyReferencePresentation(historyStatus, row.priceWarning?.kind);
+  const soldPresentation = soldDayPresentation(row.soldPerDay, historyStatus);
   const missingTitle = `${locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}${row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}`;
   const priceWarningTitle = row.priceWarning?.kind === 'atypical'
     ? (locale === 'es'
@@ -232,7 +239,8 @@ const FinderTableRow = memo(function FinderTableRow({
             {!row.complete && <span className={styles.rowWarning} title={missingTitle} aria-label={locale === 'es' ? 'Faltan precios' : 'Missing prices'}><AlertTriangle size={12} />{locale === 'es' ? 'Faltan precios' : 'Missing prices'}</span>}
             {row.partialQuality && <span className={styles.rowPartial} title={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'} aria-label={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}><Sparkles size={12} />{locale === 'es' ? 'Estimado parcial' : 'Partial estimate'}</span>}
             {row.priceWarning?.kind === 'atypical' && <span className={styles.rowAnomaly} title={priceWarningTitle} aria-label={locale === 'es' ? 'Precio atípico' : 'Atypical price'}>{locale === 'es' ? 'Precio atípico' : 'Atypical price'}</span>}
-            {row.priceWarning?.kind === 'unreferenced' && <span className={styles.rowUnreferenced} title={priceWarningTitle} aria-label={locale === 'es' ? 'Sin referencia' : 'No reference'}>{locale === 'es' ? 'Sin referencia' : 'No reference'}</span>}
+            {referencePresentation === 'verifying' && <span className={styles.rowVerifying} role="status">{locale === 'es' ? 'Verificando…' : 'Verifying…'}</span>}
+            {referencePresentation === 'unreferenced' && <span className={styles.rowUnreferenced} title={priceWarningTitle} aria-label={locale === 'es' ? 'Sin referencia' : 'No reference'}>{locale === 'es' ? 'Sin referencia' : 'No reference'}</span>}
           </span>
         </span>
       </span>
@@ -244,12 +252,12 @@ const FinderTableRow = memo(function FinderTableRow({
       <span className={styles.saleCell}><strong>{row.salePrice ? formatNumber(row.salePrice) : '—'}</strong><small className={stale ? styles.staleText : ''}>{row.saleUpdatedAt ? formatPriceAge(row.saleUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
       <span className={styles.soldCell} title={row.soldPerDay !== null
         ? `${row.soldDays} ${locale === 'es' ? 'días de historial' : 'history days'} · ${row.saleCity || '—'}`
-        : isUseful && row.profit > 0 && loadActive
+        : soldPresentation === 'verifying' || (isUseful && row.profit > 0 && loadActive)
           ? (locale === 'es' ? `Cargando historial de ${row.saleCity || 'la ciudad de venta'}` : `Loading history for ${row.saleCity || 'sale city'}`)
           : (locale === 'es' ? `Sin historial para ${row.saleCity || 'la ciudad de venta'}; se mantiene visible con el filtro mínimo` : `No history for ${row.saleCity || 'sale city'}; kept visible with the minimum filter`)}
       >{row.soldPerDay === null
-        ? isUseful && row.profit > 0 && loadActive
-          ? (locale === 'es' ? 'Cargando…' : 'Loading…')
+        ? soldPresentation === 'verifying' || (isUseful && row.profit > 0 && loadActive)
+          ? (locale === 'es' ? 'Verificando…' : 'Verifying…')
           : '—'
         : formatNumber(row.soldPerDay, { maximumFractionDigits: 1 })}<small>{row.soldDays > 0 ? `${row.soldDays} ${locale === 'es' ? 'días' : 'days'}` : ''}</small></span>
       <span className={styles.marketCell}>{row.market ? <b className={row.market === 'blackMarket' ? styles.bmBadge : styles.royalBadge}>{row.market === 'blackMarket' ? 'BM' : 'RY'}</b> : '—'}</span>
@@ -332,7 +340,6 @@ export default function ProfitFinder() {
   const [viewportHeight, setViewportHeight] = useState(700);
   const tableScroller = useRef<HTMLDivElement>(null);
   const historyRequested = useRef(new Set<string>());
-  const eligibleHistoryRequestsRef = useRef<Array<{ itemId: string; city: string; quality: number; key: string }>>([]);
   const [pricesReady, setPricesReady] = useState(false);
   const [candidates, setCandidates] = useState<FinderCandidate[]>([]);
   const [allMaterialIds, setAllMaterialIds] = useState<string[]>([]);
@@ -341,10 +348,16 @@ export default function ProfitFinder() {
   const [priorityRows, setPriorityRows] = useState<FinderRow[]>([]);
   const [priorityRowsReady, setPriorityRowsReady] = useState(false);
   const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
+  const [historyCandidateCollectionReady, setHistoryCandidateCollectionReady] = useState(false);
   const [workerUiReady, setWorkerUiReady] = useState(false);
   const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
-  const [historyCandidates, setHistoryCandidates] = useState<Array<{ itemId: string; city: string; quality: number }>>([]);
-  const pendingHistoryCandidates = useRef(new Map<string, { itemId: string; city: string; quality: number }>());
+  const [historyCandidates, setHistoryCandidates] = useState<HistoryCandidate[]>([]);
+  const [historyVerification, setHistoryVerification] = useState<Record<string, HistoryVerificationStatus>>({});
+  const historyRef = useRef(history);
+  const historyWindowRef = useRef(soldWindowDays);
+  useEffect(() => { historyRef.current = history; }, [history]);
+  useEffect(() => { historyWindowRef.current = soldWindowDays; }, [soldWindowDays]);
+  const pendingHistoryCandidates = useRef(new Map<string, HistoryCandidate>());
   const historyCandidateTimer = useRef<number | null>(null);
   const flushHistoryCandidates = useCallback(() => {
     historyCandidateTimer.current = null;
@@ -352,16 +365,13 @@ export default function ProfitFinder() {
     pendingHistoryCandidates.current.clear();
     if (!incoming.length) return;
     setHistoryCandidates((previous) => {
-      const keys = new Set(previous.map(({ itemId, city, quality }) => `${itemId}::${city}::${quality}`));
-      const next = [...previous];
+      const byKey = new Map(previous.map((candidate) => [`${candidate.server}::${candidate.itemId}::${candidate.city}::${candidate.quality}`, candidate]));
       for (const candidate of incoming) {
-        const key = `${candidate.itemId}::${candidate.city}::${candidate.quality}`;
-        if (!keys.has(key)) {
-          keys.add(key);
-          next.push(candidate);
-        }
+        const key = `${candidate.server}::${candidate.itemId}::${candidate.city}::${candidate.quality}`;
+        const previousCandidate = byKey.get(key);
+        if (!previousCandidate || candidate.profit > previousCandidate.profit) byKey.set(key, candidate);
       }
-      return next;
+      return sortHistoryCandidates([...byKey.values()]);
     });
   }, []);
   const calculationWorker = useRef<Worker | null>(null);
@@ -384,7 +394,17 @@ export default function ProfitFinder() {
         return;
       }
       if (message.type === 'history-candidates') {
-        for (const candidate of message.candidates) pendingHistoryCandidates.current.set(`${candidate.itemId}::${candidate.city}::${candidate.quality}`, candidate);
+        const pendingKeys = message.candidates.map((candidate) => historyVerificationKey(candidate.server, candidate.itemId, candidate.city, candidate.quality, historyWindowRef.current));
+        setHistoryVerification((previous) => {
+          const next = { ...previous };
+          for (const key of pendingKeys) if (next[key] !== 'verified') next[key] = 'pending';
+          return next;
+        });
+        for (const candidate of message.candidates) {
+          const key = `${candidate.server}::${candidate.itemId}::${candidate.city}::${candidate.quality}`;
+          const previous = pendingHistoryCandidates.current.get(key);
+          if (!previous || candidate.profit > previous.profit) pendingHistoryCandidates.current.set(key, candidate);
+        }
         if (pendingHistoryCandidates.current.size && historyCandidateTimer.current === null) {
           historyCandidateTimer.current = window.setTimeout(flushHistoryCandidates, 275);
         }
@@ -902,10 +922,22 @@ export default function ProfitFinder() {
   }, [hasHydratedStorage, candidatesReady, priorityCandidates, calculateCandidateRow, calculationContextVersion]);
   const backgroundCandidates = useMemo(() => candidates.filter(({ item }) => !priorityCandidateIds.has(item.id)), [candidates, priorityCandidateIds]);
   useEffect(() => {
-    if (!hasHydratedStorage || hasNarrowingFilter || backgroundCandidates.length === 0 || backgroundRecalcVersion === 0) {
+    if (!hasHydratedStorage || !candidatesReady || !priorityRowsReady || backgroundRecalcVersion === 0) {
+      setHistoryCandidateCollectionReady(false);
+      return;
+    }
+    if (backgroundCandidates.length === 0) {
+      flushHistoryCandidates();
+      setHistoryCandidateCollectionReady(true);
+    }
+  }, [hasHydratedStorage, candidatesReady, priorityRowsReady, backgroundRecalcVersion, backgroundCandidates.length, flushHistoryCandidates]);
+
+  useEffect(() => {
+    if (!hasHydratedStorage || backgroundCandidates.length === 0 || backgroundRecalcVersion === 0) {
       setBackgroundRows([]);
       return;
     }
+    setHistoryCandidateCollectionReady(false);
     let isCancelled = false;
     const activeWorkerJobs = workerJobs.current;
     let cursor = 0;
@@ -913,6 +945,8 @@ export default function ProfitFinder() {
     let timer = 0;
     const commit = () => {
       if (isCancelled) return;
+      flushHistoryCandidates();
+      setHistoryCandidateCollectionReady(true);
       if (calculationWorker.current && initializedWorker.current === calculationWorker.current) return;
       startTransition(() => setBackgroundRows(calculated));
     };
@@ -951,33 +985,46 @@ export default function ProfitFinder() {
         }
       }
     };
-  }, [hasHydratedStorage, hasNarrowingFilter, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContextVersion]);
+  }, [hasHydratedStorage, backgroundCandidates, backgroundRecalcVersion, calculateCandidateRow, calculationContextVersion, flushHistoryCandidates]);
   const fallbackRows = useMemo(() => hasNarrowingFilter ? priorityRows : [...priorityRows, ...backgroundRows], [hasNarrowingFilter, priorityRows, backgroundRows]);
 
   // Request history before the Sold/day gate: it is required to determine whether a positive candidate is rentable.
-  const eligibleHistoryRequests = useMemo(() => historyCandidates
-    .map((candidate) => ({
-      ...candidate,
-      key: `${server}::${candidate.city}::${candidate.itemId}::${candidate.quality}::${soldWindowDays}`,
-    }))
-    .filter((request) => !(history[`${server}::${request.itemId}::${request.city}::${request.quality}`]?.length))
-    .filter((request, index, list) => list.findIndex((entry) => entry.key === request.key) === index),
-  [historyCandidates, history, server, soldWindowDays]);
   useEffect(() => {
-    eligibleHistoryRequestsRef.current = eligibleHistoryRequests;
-  }, [eligibleHistoryRequests]);
-
-  useEffect(() => {
-    if (!pricesReady) return;
-    const pending = eligibleHistoryRequestsRef.current.filter((request) => !historyRequested.current.has(request.key));
+    if (!pricesReady || !historyCandidateCollectionReady) return;
+    const distinctRequests = new Map<string, HistoryRequest>();
+    for (const candidate of sortHistoryCandidates(historyCandidates.filter((entry) => entry.server === server))) {
+      const key = historyVerificationKey(server, candidate.itemId, candidate.city, candidate.quality, soldWindowDays);
+      if (historyRef.current[`${server}::${candidate.itemId}::${candidate.city}::${candidate.quality}`]?.length) continue;
+      if (!historyRequested.current.has(key)) distinctRequests.set(key, { ...candidate, key });
+    }
+    const pending = [...distinctRequests.values()];
     if (!pending.length) {
+      setHistoryVerification((previous) => {
+        const next = { ...previous };
+        for (const candidate of historyCandidates) {
+          if (candidate.server !== server) continue;
+          const key = historyVerificationKey(server, candidate.itemId, candidate.city, candidate.quality, soldWindowDays);
+          if (historyRef.current[`${server}::${candidate.itemId}::${candidate.city}::${candidate.quality}`]?.length) next[key] = 'verified';
+        }
+        return next;
+      });
       updateLoadState((previous) => ({ ...previous, active: false, retrying: false }), true);
       return;
     }
     const generationServer = server;
-    const byCity = new Map<string, string[]>();
-    for (const request of pending) byCity.set(request.city, [...(byCity.get(request.city) ?? []), request.itemId]);
-    const historyJobs = Array.from(byCity.entries()).flatMap(([city, ids]) => chunk(ids, HISTORY_BATCH_SIZE).map((batch) => ({ city, batch })));
+    const makeHistoryJobs = (requests: HistoryRequest[]) => {
+      const byCityAndQuality = new Map<string, { city: string; quality: number; requests: HistoryRequest[] }>();
+      for (const request of requests) {
+        const groupKey = `${request.city}::${request.quality}`;
+        const group = byCityAndQuality.get(groupKey) ?? { city: request.city, quality: request.quality, requests: [] };
+        group.requests.push(request);
+        byCityAndQuality.set(groupKey, group);
+      }
+      return Array.from(byCityAndQuality.values()).flatMap(({ city, quality, requests: groupRequests }) => chunk(groupRequests, HISTORY_BATCH_SIZE).map((batch) => ({ city, quality, batch })));
+    };
+    const priorityJobs = makeHistoryJobs(pending.slice(0, HISTORY_PRIORITY_COUNT));
+    const backgroundJobs = makeHistoryJobs(pending.slice(HISTORY_PRIORITY_COUNT));
+    const historyJobs = [...priorityJobs, ...backgroundJobs];
     let isCancelled = false;
     updateLoadState((previous) => ({ ...previous, active: true, phase: 'history', retrying: false, done: 0, total: historyJobs.length, failures: 0, rateLimitFailures: 0 }), true);
     void (async () => {
@@ -989,11 +1036,20 @@ export default function ProfitFinder() {
           const index = cursor++;
           if (index >= historyJobs.length) return;
           const job = historyJobs[index];
-          for (const id of job.batch) historyRequested.current.add(`${generationServer}::${job.city}::${id}::${typeof quality === 'number' ? quality : 1}::${soldWindowDays}`);
+          const jobKeys = job.batch.map((candidate) => candidate.key);
+          for (const key of jobKeys) historyRequested.current.add(key);
           try {
-            const entries = await fetchHistoryPrices(job.batch, generationServer, [job.city], 24, soldWindowDays, () => {
+            const entries = await fetchHistoryPrices(job.batch.map((candidate) => candidate.itemId), generationServer, [job.city], 24, soldWindowDays, () => {
               if (!isCancelled) updateLoadState((previous) => ({ ...previous, retrying: true }));
             });
+            if (!isCancelled) {
+              const status = historyResponseStatus(true);
+              setHistoryVerification((previous) => {
+                const next = { ...previous };
+                for (const key of jobKeys) next[key] = status;
+                return next;
+              });
+            }
             if (entries.length) {
               updateLoadState((previous) => ({ ...previous, hasCachedData: true }));
               try { await writeBrowserMarketSnapshot(generationServer, [], entries); } catch { /* keep successful network data when cache is unavailable */ }
@@ -1005,10 +1061,10 @@ export default function ProfitFinder() {
           } catch (error) {
             failures += 1;
             if (error instanceof MarketRequestError && error.status === 429) rateLimitFailures += 1;
-            for (const id of job.batch) historyRequested.current.delete(`${generationServer}::${job.city}::${id}::${typeof quality === 'number' ? quality : 1}::${soldWindowDays}`);
+            for (const key of jobKeys) historyRequested.current.delete(key);
           } finally {
             if (isCancelled) {
-              for (const id of job.batch) historyRequested.current.delete(`${generationServer}::${job.city}::${id}::${typeof quality === 'number' ? quality : 1}::${soldWindowDays}`);
+              for (const key of jobKeys) historyRequested.current.delete(key);
             }
             if (!isCancelled) updateLoadState((previous) => ({ ...previous, done: previous.done + 1, failures, rateLimitFailures }));
           }
@@ -1019,7 +1075,7 @@ export default function ProfitFinder() {
       if (!isCancelled) updateLoadState((previous) => ({ ...previous, active: false, retrying: false, failures, rateLimitFailures }), true);
     })();
     return () => { isCancelled = true; };
-  }, [pricesReady, server, soldWindowDays, quality]);
+  }, [pricesReady, historyCandidateCollectionReady, historyCandidates, server, soldWindowDays, quality]);
 
   const deferredFallbackRows = useDeferredValue(fallbackRows);
   const fallbackVisibleRows = useMemo(() => {
@@ -1053,6 +1109,8 @@ export default function ProfitFinder() {
   const totalRows = workerUiReady ? workerView.rowCount : fallbackVisibleRows.length;
   const fallbackProfitableCount = useMemo(() => fallbackRows.filter((row) => row.profitable).length, [fallbackRows]);
   const profitableCount = workerUiReady ? workerView.profitableCount : fallbackProfitableCount;
+  const pendingVerificationCount = Object.entries(historyVerification).filter(([key, status]) => key.startsWith(`${server}::`) && key.endsWith(`::${soldWindowDays}`) && status === 'pending').length;
+  const verifyingHistory = pricesReady && (!historyCandidateCollectionReady || pendingVerificationCount > 0 || (loadState.active && loadState.phase === 'history'));
   const displayedTopRow = workerUiReady ? workerView.topRow : visibleRows.find((row) => row.profitable) ?? null;
   const rowHeight = 58;
   const expandedDetailHeight = 92;
@@ -1132,9 +1190,16 @@ export default function ProfitFinder() {
           {displayedTopRow ? <>
             <span className={styles.bestName}><strong>{displayedTopRow.candidate.treeName}</strong><small>T{displayedTopRow.candidate.tier}.{displayedTopRow.candidate.enchant} · {displayedTopRow.saleCity || '—'}</small></span>
             <span className={styles.bestProfit}><strong>{displayedTopRow.complete ? formatNumber(displayedTopRow.profit) : '—'}</strong><small>{displayedTopRow.market === 'royal' ? 'RY' : displayedTopRow.market === 'blackMarket' ? 'BM' : '—'} · {displayedTopRow.complete ? `${formatNumber(displayedTopRow.margin, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : (locale === 'es' ? 'Faltan precios' : 'Missing prices')}</small></span>
-          </> : <span className={styles.emptyTop}>{loadState.active || !candidatesReady || !priorityRowsReady
-            ? (locale === 'es' ? 'Cargando cotizaciones…' : 'Loading quotes…')
-            : (locale === 'es' ? 'Sin resultados rentables con precios completos y actuales.' : 'No profitable results with complete, current prices.')}</span>}
+          </> : <span className={`${styles.emptyTop} ${verifyingHistory ? styles.emptyTopVerifying : ''}`}>
+            <span>{verifyingHistory
+              ? (locale === 'es' ? 'Verificando precios y ventas…' : 'Verifying prices and sales…')
+              : loadState.active || !candidatesReady || !priorityRowsReady
+                ? (locale === 'es' ? 'Cargando cotizaciones…' : 'Loading quotes…')
+                : (locale === 'es' ? 'Sin resultados rentables con precios completos y actuales.' : 'No profitable results with complete, current prices.')}</span>
+            {verifyingHistory && <span className={styles.bestVerifyTrack} role="progressbar" aria-label={locale === 'es' ? 'Verificando historial de ventas' : 'Checking sales history'} aria-valuemin={0} aria-valuemax={loadState.total || undefined} aria-valuenow={loadState.total > 0 && loadState.phase === 'history' ? loadState.done : undefined}>
+              <i style={loadState.total > 0 && loadState.phase === 'history' ? { transform: `scaleX(${loadState.done / loadState.total})` } : undefined} />
+            </span>}
+          </span>}
           <button className={styles.bestAction} aria-label={expandedBest ? (locale === 'es' ? 'Contraer Lo mejor ahora' : 'Collapse Best right now') : (locale === 'es' ? 'Expandir Lo mejor ahora' : 'Expand Best right now')} aria-expanded={expandedBest} onClick={() => setExpandedBest((value) => !value)}>
             {expandedBest ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
@@ -1192,7 +1257,7 @@ export default function ProfitFinder() {
 
         <div className={styles.listMeta}>
           <strong>{formatNumber(totalRows)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
-          <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables' : 'profitable'}</span>
+          <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables verificados' : 'verified profitable'} · {formatNumber(pendingVerificationCount)} {locale === 'es' ? 'pendientes de verificar' : 'pending verification'}</span>
           <span className={styles.profitDisclaimer} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'}>
             <Info size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} />
           </span>
@@ -1250,6 +1315,7 @@ export default function ProfitFinder() {
               locale={locale}
               expanded={expandedRowId === row.candidate.item.id}
               loadActive={loadState.active}
+              historyStatus={historyVerification[historyVerificationKey(server, row.candidate.item.id, row.saleCity, typeof quality === 'number' ? quality : 1, soldWindowDays)]}
               selectedReturnRate={selectedReturnRate}
               onToggle={toggleExpandedRow}
               onOpenCalculator={handleOpenCalculator}

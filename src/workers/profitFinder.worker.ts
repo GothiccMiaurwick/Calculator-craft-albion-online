@@ -10,7 +10,7 @@ type CandidateSeed = { item: AlbionItem; tier: number; enchant: number; category
 type ContextDataKey = 'allQuotes' | 'marketQuotes' | 'buyOrderQuotes' | 'history';
 type ContextDeltaPayload = { patch?: Partial<FinderCalculationContext>; records?: Partial<Record<ContextDataKey, Array<[string, unknown]>>>; removed?: Partial<Record<ContextDataKey, string[]>>; unavailableAdded?: string[]; unavailableRemoved?: string[] };
 type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
-type HistoryCandidate = { itemId: string; city: string; quality: number };
+type HistoryCandidate = { server: string; itemId: string; city: string; quality: number; profit: number };
 type WorkerRequest =
   | { type: 'init'; context: FinderCalculationContext; candidates: CandidateSeed[] }
   | { type: 'context-delta'; patch: Partial<FinderCalculationContext> }
@@ -275,7 +275,7 @@ function reportHistoryCandidates(rows: Array<{ itemId: string; values: FinderRow
     const key = `${context.server}::${itemId}::${values.saleCity}::${quality}`;
     if (context.history[key]?.length || historyCandidatesReported.has(key)) continue;
     historyCandidatesReported.add(key);
-    needed.push({ itemId, city: values.saleCity, quality });
+    needed.push({ server: context.server, itemId, city: values.saleCity, quality, profit: values.profit });
   }
   if (needed.length) post({ type: 'history-candidates', candidates: needed });
 }
