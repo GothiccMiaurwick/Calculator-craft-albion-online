@@ -325,6 +325,58 @@ test('la fila sin historial muestra guion y no desaparece con el mínimo de vend
   await expect(page.locator('[class*="minimumSoldHint"]')).toContainText('Sin historial no se oculta');
 });
 
+test('muestra Verificando mientras llega el historial y luego Sin referencia si la respuesta está vacía', async ({ page }) => {
+  await page.unroute('**/api/proxy/prices?**');
+  await page.route('**/api/proxy/prices?**', async (route) => {
+    const url = new URL(route.request().url());
+    const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean);
+    const locations = (url.searchParams.get('locations') || '').split(',').filter(Boolean);
+    const qualities = (url.searchParams.get('qualities') || '1').split(',').map(Number);
+    const now = new Date().toISOString();
+    const rows = ids.flatMap((item_id) => locations.filter((city) => item_id !== 'T4_MAIN_SWORD' || city === 'Fort Sterling').flatMap((city) => qualities.map((quality) => {
+      const craftedItem = item_id === 'T4_MAIN_SWORD';
+      return {
+        item_id, city, quality,
+        sell_price_min: city === 'Black Market' ? 0 : craftedItem ? 2_000_000 : 100,
+        sell_price_min_date: now,
+        sell_price_max: city === 'Black Market' ? 0 : craftedItem ? 2_000_000 : 100,
+        sell_price_max_date: now,
+        buy_price_min: 0,
+        buy_price_min_date: '0001-01-01T00:00:00',
+        buy_price_max: 0,
+        buy_price_max_date: '0001-01-01T00:00:00',
+      };
+    })));
+    await route.fulfill({ json: rows });
+  });
+  await page.unroute('**/api/proxy/history?**');
+  let historyStarted = false;
+  let releaseHistory!: () => void;
+  const delayedHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
+  await page.route('**/api/proxy/history?**', async (route) => {
+    const url = new URL(route.request().url());
+    const ids = (url.searchParams.get('ids') || '').split(',');
+    if (ids.includes('T4_MAIN_SWORD') && !historyStarted) {
+      historyStarted = true;
+      await delayedHistory;
+    }
+    await route.fulfill({ json: [] });
+  });
+
+  await page.goto('/');
+  await page.locator('input[placeholder="Buscar objeto…"]').fill('espada ancha');
+  await chooseStyledOption(page, 'Tier', 'T4');
+  await chooseStyledOption(page, 'Encantamiento', '.0');
+  const row = page.locator('button[class*="tableRow"]').filter({ hasText: 'T4.0' });
+  await expect(row).toBeVisible();
+  await expect.poll(() => historyStarted, { timeout: 40_000 }).toBe(true);
+  await expect(row.locator('[class*="soldCell"]')).toContainText('Verificando…');
+  await expect(row.locator('[class*="rowBadges"]')).toContainText('Verificando…');
+  releaseHistory();
+  await expect(row.locator('[class*="soldCell"]')).toContainText('—');
+  await expect(row.locator('[class*="rowBadges"]')).toContainText('Sin referencia');
+});
+
 test('busca un item, carga su cotización, muestra edades API y cambia tiers/encantamientos', async ({ page }) => {
   await openBearPaws(page);
   await expect(page.locator('img[alt*="PATAS" i]').first()).toHaveAttribute('src', /T4_2H_DUALAXE_KEEPER/);
