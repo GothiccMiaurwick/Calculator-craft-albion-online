@@ -394,10 +394,13 @@ test('muestra Verificando y luego días con ventas más el badge Pocas ventas', 
   });
 
   await page.goto('/');
-  await showUnverifiedRows(page);
   await page.locator('input[placeholder="Buscar objeto…"]').fill('espada ancha');
   await chooseStyledOption(page, 'Tier', 'T4');
   await chooseStyledOption(page, 'Encantamiento', '.0');
+  await expect(page.locator('[class*="verificationEmpty"]')).toBeVisible();
+  await expect(page.getByText(/Verificando \d+ de \d+ candidatos\.\.\./)).toBeVisible();
+  await expect(page.locator('[class*="skeletonRow"]').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Ver filas sin verificar' }).click();
   const row = page.locator('button[class*="tableRow"]').filter({ hasText: 'T4.0' });
   await expect(row).toBeVisible();
   await expect.poll(() => historyStarted, { timeout: 100_000 }).toBe(true);

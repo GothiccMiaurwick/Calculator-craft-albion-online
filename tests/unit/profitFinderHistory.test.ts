@@ -11,8 +11,10 @@ import {
   isVerifiedFinderRow,
   soldDayPresentation,
   sortHistoryCandidates,
+  verificationProgressText,
 } from '../../src/lib/profitFinderHistory';
 import type { FinderRowValues } from '../../src/lib/profitFinderCalculation';
+import { formatNumber } from '../../src/lib/numberFormat';
 
 function row(overrides: Partial<FinderRowValues> = {}) {
   return {
@@ -39,6 +41,9 @@ test('potencial diario es estimativo y limita el volumen usado a diez unidades d
   assert.equal(calculateDailyPotential(2_000, 2), 4_000);
   assert.equal(calculateDailyPotential(2_000, 12), 20_000);
   assert.equal(calculateDailyPotential(2_000, null), null);
+  assert.equal(calculateDailyPotential(100_000, 3.44083667), 344_084);
+  assert.equal(calculateDailyPotential(-0.5, 1), -1);
+  assert.equal(formatNumber(calculateDailyPotential(100_000, 3.44083667)!), '344,084');
 });
 
 test('orden por beneficio prioriza filas verificadas aunque la fila pendiente gane más', () => {
@@ -53,6 +58,11 @@ test('historial pendiente muestra Verificando y no Sin referencia', () => {
   assert.equal(soldDayPresentation(null, 'pending'), 'verifying');
 });
 
+test('el estado vacío comunica el avance de candidatos verificados', () => {
+  assert.equal(verificationProgressText(7, 19), 'Verificando 7 de 19 candidatos...');
+  assert.equal(verificationProgressText(2, 4, 'en'), 'Verifying 2 of 4 candidates...');
+});
+
 test('una respuesta válida vacía verifica la consulta y deja Sin referencia', () => {
   const status = historyResponseStatus(true);
   assert.equal(status, 'verified');
@@ -60,8 +70,8 @@ test('una respuesta válida vacía verifica la consulta y deja Sin referencia', 
   assert.equal(soldDayPresentation(null, status), 'empty');
 });
 
-test('una consulta fallida se mantiene pendiente, no se da por verificada', () => {
-  assert.equal(historyResponseStatus(false), 'pending');
+test('una consulta fallida queda distinguida del historial pendiente', () => {
+  assert.equal(historyResponseStatus(false), 'failed');
 });
 
 test('una fila con ventas conocidas muestra el valor aunque el estado anterior fuera pendiente', () => {
