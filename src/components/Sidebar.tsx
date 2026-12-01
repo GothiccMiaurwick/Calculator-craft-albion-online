@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CATEGORIES, TreeItem, Subcategory } from '@/lib/items';
 import { AppView, useApp } from '@/lib/AppContext';
@@ -62,7 +62,7 @@ export default function Sidebar() {
   const [expandedSub, setExpandedSub] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const didApplyInitialMobileCollapse = useRef(false);
+  const [initialMobileCollapseApplied, setInitialMobileCollapseApplied] = useState(false);
 
   const locale = calculatorPreferences.locale;
   const searchPlaceholder = locale === 'es' ? 'Buscar objeto...' : 'Search item...';
@@ -70,13 +70,13 @@ export default function Sidebar() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (didApplyInitialMobileCollapse.current) return;
+    if (initialMobileCollapseApplied) return;
 
     if (window.innerWidth <= 768 && !sidebarCollapsed) {
       setSidebarCollapsed(true);
     }
-    didApplyInitialMobileCollapse.current = true;
-  }, [setSidebarCollapsed, sidebarCollapsed]);
+    setInitialMobileCollapseApplied(true);
+  }, [initialMobileCollapseApplied, setSidebarCollapsed, sidebarCollapsed]);
 
   useEffect(() => {
     if (!selectedTreeItem) return;
@@ -172,7 +172,7 @@ export default function Sidebar() {
   };
 
   return (
-    <aside className={clsx(styles.sidebar, sidebarCollapsed && styles.sidebarCollapsed)}>
+    <aside className={clsx(styles.sidebar, sidebarCollapsed && styles.sidebarCollapsed, !initialMobileCollapseApplied && styles.mobileCollapsePending)}>
       {sidebarCollapsed ? (
         <button type="button" className={styles.brandIcon} onClick={() => setSidebarCollapsed(false)} aria-label={t(locale, 'expandSidebar')} title={t(locale, 'expandSidebar')}>
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

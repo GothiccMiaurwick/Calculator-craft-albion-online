@@ -574,6 +574,36 @@
     box-shadow: 24px 0 60px rgba(var(--primary-rgb), 0.22);
   }
 
+  /* Match the auto-collapsed mobile state before hydration to avoid a CLS jump. */
+  .mobileCollapsePending {
+    inset: 14px auto auto 14px;
+    width: 46px;
+    height: 46px;
+    z-index: 35;
+    align-items: center;
+    padding-top: 0;
+    overflow: hidden;
+    border: 1px solid rgba(var(--primary-rgb), 0.32);
+    border-radius: 14px;
+    background: rgba(var(--surface-rgb), 0.92);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 12px 28px rgba(var(--primary-rgb), 0.2);
+  }
+
+  .mobileCollapsePending > :not(.brand),
+  .mobileCollapsePending .brandText,
+  .mobileCollapsePending .collapseBtn {
+    display: none;
+  }
+
+  .mobileCollapsePending .brand {
+    width: 46px;
+    height: 46px;
+    box-sizing: border-box;
+    justify-content: center;
+    padding: 0;
+  }
+
   .sidebarCollapsed {
     width: 46px;
     height: 46px;
