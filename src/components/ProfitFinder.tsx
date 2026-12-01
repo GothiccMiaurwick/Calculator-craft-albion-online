@@ -17,7 +17,7 @@ import { readBrowserMarketSnapshot, writeBrowserMarketSnapshot } from '@/lib/bro
 import { MarketRequestError } from '@/lib/marketRequest';
 import type { HistoryEntry } from '@/lib/api';
 import { calculateFinderRowValues, type FinderCalculationContext, type FinderCandidate, type FinderRow } from '@/lib/profitFinderCalculation';
-import { HISTORY_PRIORITY_COUNT, compareVerifiedRowsFirst, historyReferencePresentation, historyResponseStatus, historyVerificationKey, isVerifiedFinderRow, soldDayPresentation, sortHistoryCandidates, type HistoryVerificationStatus } from '@/lib/profitFinderHistory';
+import { HISTORY_PRIORITY_COUNT, calculateDailyPotential, compareVerifiedRowsFirst, hasFewSalesDays, historyReferencePresentation, historyResponseStatus, historyVerificationKey, isVerifiedFinderRow, soldDayPresentation, sortHistoryCandidates, type HistoryVerificationStatus } from '@/lib/profitFinderHistory';
 import StyledSelect from './StyledSelect';
 import styles from './ProfitFinder.module.css';
 
@@ -37,7 +37,7 @@ const BLACK_MARKET = 'Black Market';
 type ReturnLocation = 'bonus' | 'city' | 'hideout';
 type SellDestination = 'royal' | 'blackMarket' | 'best';
 type MaterialOrder = 'sell' | 'buy';
-type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market';
+type SortBy = 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market' | 'potential';
 type SortDirection = 'asc' | 'desc';
 type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boolean; done: number; total: number; failures: number; rateLimitFailures: number; emptyQuoteCount: number; hasCachedData: boolean; lastSuccessAt: number | null };
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
@@ -198,6 +198,8 @@ function friendlyMissingMaterial(id: string, locale: 'es' | 'en') {
 type FinderTableRowProps = {
   row: FinderRow;
   locale: 'es' | 'en';
+  soldWindowDays: number;
+  showDailyPotential: boolean;
   expanded: boolean;
   loadActive: boolean;
   historyStatus?: HistoryVerificationStatus;
@@ -209,6 +211,8 @@ type FinderTableRowProps = {
 const FinderTableRow = memo(function FinderTableRow({
   row,
   locale,
+  soldWindowDays,
+  showDailyPotential,
   expanded,
   loadActive,
   historyStatus,
@@ -219,6 +223,7 @@ const FinderTableRow = memo(function FinderTableRow({
   const itemId = row.candidate.item.id;
   const stale = row.quoteFreshness === 'stale';
   const isUseful = row.complete && row.salePrice !== null && row.salePrice > 0;
+  const dailyPotential = calculateDailyPotential(row.profit, row.soldPerDay);
   const referencePresentation = historyReferencePresentation(historyStatus, row.priceWarning?.kind);
   const soldPresentation = soldDayPresentation(row.soldPerDay, historyStatus);
   const missingTitle = `${locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}${row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}`;
@@ -229,14 +234,15 @@ const FinderTableRow = memo(function FinderTableRow({
     : locale === 'es' ? 'Sin referencia: faltan historial de 40 días y cotizaciones frescas de otras ciudades.' : 'No reference: 40-day history and fresh quotes from other cities are unavailable.';
 
   return <div className={styles.rowWrap}>
-    <button className={styles.tableRow} onClick={() => onToggle(itemId)} aria-expanded={expanded}>
+    <button className={`${styles.tableRow}${showDailyPotential ? ` ${styles.withPotential}` : ''}`} onClick={() => onToggle(itemId)} aria-expanded={expanded}>
       <span className={styles.itemCell}>
         <img src={getItemImageUrl(itemId)} alt="" loading="lazy" width={64} height={64} />
         <span>
           <strong>{row.candidate.treeName}</strong>
           <small><b>T{row.candidate.tier}.{row.candidate.enchant}</b>{row.saleCity || '—'}</small>
           <span className={styles.rowBadges}>
-            {isVerifiedFinderRow(row) && <span className={styles.rowVerified} title={locale === 'es' ? 'Precios completos, historial disponible y ventas diarias suficientes; sin precio atípico.' : 'Complete prices, history available and sufficient daily sales; no atypical price.'}>{locale === 'es' ? 'Verificado' : 'Verified'}</span>}
+            {isVerifiedFinderRow(row) && <span className={styles.rowVerified} title={locale === 'es' ? 'Precios completos, historial con ventas en al menos 3 días y sin precio atípico.' : 'Complete prices, sales on at least 3 history days and no atypical price.'}>{locale === 'es' ? 'Verificado' : 'Verified'}</span>}
+            {hasFewSalesDays(row) && <span className={styles.rowFewSales} title={locale === 'es' ? `Cumple el promedio mínimo de ventas, pero solo hubo ventas en ${row.soldDaysWithSales} de ${soldWindowDays} días.` : `Meets the minimum average, but sales occurred on only ${row.soldDaysWithSales} of ${soldWindowDays} days.`}>{locale === 'es' ? 'Pocas ventas' : 'Few sales'}</span>}
             {!row.complete && <span className={styles.rowWarning} title={missingTitle} aria-label={locale === 'es' ? 'Faltan precios' : 'Missing prices'}><AlertTriangle size={12} />{locale === 'es' ? 'Faltan precios' : 'Missing prices'}</span>}
             {row.partialQuality && <span className={styles.rowPartial} title={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'} aria-label={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}><Sparkles size={12} />{locale === 'es' ? 'Estimado parcial' : 'Partial estimate'}</span>}
             {row.priceWarning?.kind === 'atypical' && <span className={styles.rowAnomaly} title={priceWarningTitle} aria-label={locale === 'es' ? 'Precio atípico' : 'Atypical price'}>{locale === 'es' ? 'Precio atípico' : 'Atypical price'}</span>}
@@ -249,10 +255,11 @@ const FinderTableRow = memo(function FinderTableRow({
         <strong>{isUseful ? `${row.profit > 0 ? '+' : ''}${formatNumber(row.profit)}` : '—'}</strong>
         <small>{isUseful ? `${formatNumber(row.margin, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : ''}</small>
       </span>
+      {showDailyPotential && <span className={styles.potentialCell} title={locale === 'es' ? 'Estimación, no una garantía: beneficio por crafteo multiplicado por min(Sold / day, 10).' : 'Estimate, not a guarantee: profit per craft multiplied by min(Sold / day, 10).'}><strong>{dailyPotential === null ? '—' : formatNumber(dailyPotential)}</strong><small>{locale === 'es' ? 'estimado' : 'estimated'}</small></span>}
       <span className={styles.materialCell}><strong>{row.complete ? formatNumber(row.materialCost) : '—'}</strong><small>{row.materialUpdatedAt ? formatPriceAge(row.materialUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
       <span className={styles.saleCell}><strong>{row.salePrice ? formatNumber(row.salePrice) : '—'}</strong><small className={stale ? styles.staleText : ''}>{row.saleUpdatedAt ? formatPriceAge(row.saleUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
       <span className={styles.soldCell} title={row.soldPerDay !== null
-        ? `${row.soldDays} ${locale === 'es' ? 'días de historial' : 'history days'} · ${row.saleCity || '—'}`
+        ? `${row.saleCity || '—'} · ${soldWindowDays} ${locale === 'es' ? 'días de ventana' : 'day window'} · ${formatNumber(row.soldTotalUnits)} ${locale === 'es' ? 'unidades totales' : 'total units'}`
         : soldPresentation === 'verifying' || (isUseful && row.profit > 0 && loadActive)
           ? (locale === 'es' ? `Cargando historial de ${row.saleCity || 'la ciudad de venta'}` : `Loading history for ${row.saleCity || 'sale city'}`)
           : (locale === 'es' ? `Sin historial para ${row.saleCity || 'la ciudad de venta'}; se mantiene visible con el filtro mínimo` : `No history for ${row.saleCity || 'sale city'}; kept visible with the minimum filter`)}
@@ -260,7 +267,7 @@ const FinderTableRow = memo(function FinderTableRow({
         ? soldPresentation === 'verifying' || (isUseful && row.profit > 0 && loadActive)
           ? (locale === 'es' ? 'Verificando…' : 'Verifying…')
           : '—'
-        : formatNumber(row.soldPerDay, { maximumFractionDigits: 1 })}<small>{row.soldDays > 0 ? `${row.soldDays} ${locale === 'es' ? 'días' : 'days'}` : ''}</small></span>
+        : formatNumber(row.soldPerDay, { maximumFractionDigits: 1 })}<small>{row.soldPerDay !== null ? `${row.soldDaysWithSales} ${locale === 'es' ? 'de' : 'of'} ${soldWindowDays} ${locale === 'es' ? 'días' : 'days'}` : ''}</small></span>
       <span className={styles.marketCell}>{row.market ? <b className={row.market === 'blackMarket' ? styles.bmBadge : styles.royalBadge}>{row.market === 'blackMarket' ? 'BM' : 'RY'}</b> : '—'}</span>
       <span className={styles.focusCell}>{formatNumber(row.focusCost, { maximumFractionDigits: 0 })}</span>
     </button>
@@ -332,6 +339,7 @@ export default function ProfitFinder() {
   const [soldWindowDays, setSoldWindowDays] = useState(7);
   const [minimumSold, setMinimumSold] = useState(0);
   const [onlyVerified, setOnlyVerified] = useState(true);
+  const [showDailyPotential, setShowDailyPotential] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>('profit');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [quantity, setQuantity] = useState(1);
@@ -712,8 +720,8 @@ export default function ProfitFinder() {
     allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides,
     allManualSellPrices, unavailableQuotes, materialCityMode, materialCity, materialOrder, quality,
     activeSpecs, selectedReturnRate, quantity, returnMode: calculatorPreferences.returnMode,
-    premium, returnLocation, sellDestination, locale, maxAgeDays, now: calculationNow,
-  }), [allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides, allManualSellPrices, unavailableQuotes, materialCityMode, materialCity, materialOrder, quality, activeSpecs, selectedReturnRate, quantity, calculatorPreferences.returnMode, premium, returnLocation, sellDestination, locale, maxAgeDays, calculationNow]);
+    premium, returnLocation, sellDestination, locale, maxAgeDays, soldWindowDays, now: calculationNow,
+  }), [allQuotes, marketQuotes, buyOrderQuotes, history, server, resources, artifactPrices, itemOverrides, allManualSellPrices, unavailableQuotes, materialCityMode, materialCity, materialOrder, quality, activeSpecs, selectedReturnRate, quantity, calculatorPreferences.returnMode, premium, returnLocation, sellDestination, locale, maxAgeDays, soldWindowDays, calculationNow]);
 
   const calculationContextRef = useRef(calculationContext);
   const calculateCandidateRow = useCallback((candidate: FinderCandidate): FinderRow => ({
@@ -1107,7 +1115,8 @@ export default function ProfitFinder() {
         if (verificationOrder) return verificationOrder;
       }
       let comparison = 0;
-      if (sortBy === 'margin') comparison = a.margin - b.margin;
+      if (sortBy === 'potential') comparison = (calculateDailyPotential(a.profit, a.soldPerDay) ?? -Infinity) - (calculateDailyPotential(b.profit, b.soldPerDay) ?? -Infinity);
+      else if (sortBy === 'margin') comparison = a.margin - b.margin;
       else if (sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
       else if (sortBy === 'materials') comparison = a.materialCost - b.materialCost;
       else if (sortBy === 'sale') comparison = (a.salePrice ?? -1) - (b.salePrice ?? -1);
@@ -1250,7 +1259,7 @@ export default function ProfitFinder() {
               case 'quality': setQuality(value === 'expected' ? 'expected' : Number(value)); break;
               case 'maxAgeDays': setMaxAgeDays(Number(value)); break;
               case 'soldWindowDays': setSoldWindowDays(Number(value)); break;
-              case 'sortBy': setSortBy(value as SortBy); setSortDirection(value === 'materials' || value === 'focus' ? 'asc' : 'desc'); break;
+          case 'sortBy': setSortBy(value as SortBy); setSortDirection(value === 'materials' || value === 'focus' ? 'asc' : 'desc'); break;
               case 'quantity': setQuantity(Number(value)); break;
               case 'limit': setLimit(Number(value)); break;
               case 'useFocus': setUseFocus(Boolean(value)); break;
@@ -1269,6 +1278,11 @@ export default function ProfitFinder() {
           <label className={styles.minimumSold} title={locale === 'es' ? 'Las filas sin historial se mantienen visibles; el mínimo solo se aplica cuando hay datos.' : 'Rows without history remain visible; the minimum applies only when data exists.'}><span>{locale === 'es' ? 'Min. vendidos/día' : 'Min sold/day'}<small className={styles.minimumSoldHint}>{locale === 'es' ? 'Sin historial no se oculta' : 'No history stays visible'}</small></span><input type="number" min="0" value={minimumSold} onChange={(event) => setMinimumSold(Math.max(0, Number(event.target.value) || 0))} /></label>
           <label className={styles.checkLabel}><input type="checkbox" checked={specializedOnly} onChange={(event) => setSpecializedOnly(event.target.checked)} />{locale === 'es' ? 'Solo mi especialización' : 'My specialization only'}</label>
           <label className={styles.checkLabel}><input type="checkbox" checked={onlyVerified} onChange={(event) => setOnlyVerified(event.target.checked)} />{locale === 'es' ? 'Solo verificados' : 'Verified only'}</label>
+          <label className={styles.checkLabel}><input type="checkbox" checked={showDailyPotential} onChange={(event) => {
+            const enabled = event.target.checked;
+            setShowDailyPotential(enabled);
+            if (!enabled && sortBy === 'potential') { setSortBy('profit'); setSortDirection('desc'); }
+          }} />{locale === 'es' ? 'Potencial diario' : 'Daily potential'}</label>
         </div>
 
         <div className={styles.listMeta}>
@@ -1302,9 +1316,10 @@ export default function ProfitFinder() {
           </div>
         </div>
 
-        <div className={styles.tableHeader}>
+        <div className={`${styles.tableHeader}${showDailyPotential ? ` ${styles.withPotential}` : ''}`}>
           <span>{locale === 'es' ? 'OBJETO' : 'ITEM'}</span>
           <button {...sortHeaderAttributes('profit')} className={sortBy === 'profit' || sortBy === 'margin' ? styles.activeSort : ''} onClick={() => changeSort('profit')}>{locale === 'es' ? 'BENEFICIO' : 'PROFIT'} {sortIcon('profit')}</button>
+          {showDailyPotential && <button {...sortHeaderAttributes('potential')} className={`${styles.potentialHeader}${sortBy === 'potential' ? ` ${styles.activeSort}` : ''}`} title={locale === 'es' ? 'Estimación: beneficio por crafteo × min(Sold / day, 10).' : 'Estimate: profit per craft × min(Sold / day, 10).'} onClick={() => changeSort('potential')}>{locale === 'es' ? 'POTENCIAL DIARIO' : 'DAILY POTENTIAL'} {sortIcon('potential')}</button>}
           <button {...sortHeaderAttributes('materials')} className={sortBy === 'materials' ? styles.activeSort : ''} onClick={() => changeSort('materials')}>{locale === 'es' ? 'MATERIALES' : 'MATERIALS'} {sortIcon('materials')}</button>
           <button {...sortHeaderAttributes('sale')} className={sortBy === 'sale' ? styles.activeSort : ''} onClick={() => changeSort('sale')}>{locale === 'es' ? 'SE VENDE POR' : 'SELLS FOR'} {sortIcon('sale')}</button>
           <button {...sortHeaderAttributes('sold')} className={sortBy === 'sold' ? styles.activeSort : ''} onClick={() => changeSort('sold')}>SOLD / DAY {sortIcon('sold')}</button>
@@ -1330,6 +1345,8 @@ export default function ProfitFinder() {
               key={row.candidate.item.id}
               row={row}
               locale={locale}
+              soldWindowDays={soldWindowDays}
+              showDailyPotential={showDailyPotential}
               expanded={expandedRowId === row.candidate.item.id}
               loadActive={loadState.active}
               historyStatus={historyVerification[historyVerificationKey(server, row.candidate.item.id, row.saleCity, typeof quality === 'number' ? quality : 1, soldWindowDays)]}

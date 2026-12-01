@@ -120,6 +120,7 @@
 .rowUnreferenced { color: var(--text-muted); background: var(--surface-2, var(--surface)); }
 .rowVerifying { max-width: 100px; min-height: 16px; display: inline-flex; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm, 3px); color: var(--orange, #a06f11); background: rgba(var(--orange-rgb, 160, 111, 17), .1); font-size: 7px; font-weight: 800; line-height: 1.1; white-space: normal; }
 .rowVerified { min-height: 16px; display: inline-flex; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm, 3px); color: var(--green, #4f8f38); background: rgba(var(--green-rgb, 79, 143, 56), .1); font-size: 7px; font-weight: 800; line-height: 1.1; }
+.rowFewSales { min-height: 16px; display: inline-flex; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm, 3px); color: var(--orange, #a06f11); background: rgba(var(--orange-rgb, 160, 111, 17), .12); font-size: 7px; font-weight: 800; line-height: 1.1; }
 .profitCell, .materialCell, .saleCell, .soldCell { display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; }
 .profitCell strong { font-size: 11px; font-weight: 850; }
 .profitCell small, .materialCell small, .saleCell small, .soldCell small { color: var(--text-muted); font-size: 8px; font-weight: 700; }
@@ -133,6 +134,11 @@
 .bmBadge { color: var(--orange, #a06f11); background: rgba(var(--primary-rgb), .14); }
 .royalBadge { color: var(--green, #4f8f38); background: rgba(var(--green-rgb, 79, 143, 56), .12); }
 .focusCell { color: var(--text-muted); font-size: 9px; font-variant-numeric: tabular-nums; }
+.potentialCell { display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; cursor: help; }
+.potentialCell strong { color: var(--green, #4f8f38); font-size: 10px; font-weight: 850; }
+.potentialCell small { color: var(--text-muted); font-size: 8px; font-weight: 700; }
+.tableHeader.withPotential, .tableRow.withPotential { grid-template-columns: minmax(190px, 2.1fr) minmax(78px, .85fr) minmax(90px, .95fr) minmax(80px, .85fr) minmax(80px, .85fr) minmax(64px, .65fr) 48px 62px; min-width: 820px; }
+.potentialHeader { white-space: nowrap; }
  .rowDetail { animation: finderPanelReveal 140ms ease-out both; height: 92px; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; align-items: center; gap: 7px 12px; overflow: auto; padding: 7px 10px 7px 55px; border-top: 1px solid var(--border); background: rgba(var(--primary-rgb), .045); color: var(--text-muted); font-size: 9px; }
 .rowDetail button { min-height: 27px; justify-self: end; grid-row: span 2; }
 .missingNotice { color: var(--red, #db476d); font-weight: 800; }
@@ -185,8 +191,11 @@
   .progressInline { min-width: 0; }
   .progressInline > div:last-of-type { font-size: 7px; }
   .tableHeader, .tableRow { grid-template-columns: minmax(130px, 2fr) minmax(65px, .85fr) minmax(64px, .8fr) minmax(65px, .85fr) 42px; min-width: 0; column-gap: 5px; }
+  .tableHeader.withPotential, .tableRow.withPotential { grid-template-columns: minmax(130px, 2fr) minmax(65px, .85fr) minmax(64px, .8fr) minmax(65px, .85fr) 42px; min-width: 0; }
   .rowWrap { min-width: 0; }
   .tableHeader > :nth-child(5), .tableRow > :nth-child(5), .tableHeader > :nth-child(7), .tableRow > :nth-child(7) { display: none; }
+  .tableHeader.withPotential > :nth-child(5), .tableRow.withPotential > :nth-child(5) { display: flex; }
+  .tableHeader.withPotential > :nth-child(6), .tableRow.withPotential > :nth-child(6), .tableHeader.withPotential > :nth-child(7), .tableRow.withPotential > :nth-child(7), .tableHeader.withPotential > :nth-child(8), .tableRow.withPotential > :nth-child(8) { display: none; }
   .tableHeader { min-height: 27px; flex-basis: 27px; padding: 0 6px; }
   .tableRow { height: 58px; min-height: 58px; padding: 4px 6px; }
   .itemCell { gap: 5px; }
@@ -205,6 +214,8 @@
   .filterSelect { flex: 1 1 30%; }
   .minimumSold { flex: 1 1 auto; }
   .tableHeader, .tableRow { grid-template-columns: minmax(95px, 1.5fr) minmax(50px, .8fr) minmax(48px, .75fr) minmax(50px, .8fr) 30px; min-width: 0; }
+  .tableHeader.withPotential, .tableRow.withPotential { grid-template-columns: minmax(95px, 1.5fr) minmax(50px, .8fr) minmax(55px, .85fr) minmax(48px, .75fr) minmax(50px, .8fr); }
+  .tableHeader.withPotential > :nth-child(6), .tableRow.withPotential > :nth-child(6), .tableHeader.withPotential > :nth-child(7), .tableRow.withPotential > :nth-child(7), .tableHeader.withPotential > :nth-child(8), .tableRow.withPotential > :nth-child(8) { display: none; }
   .itemCell img { width: 32px; height: 32px; }
 }
 

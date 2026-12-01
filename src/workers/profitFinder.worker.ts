@@ -5,12 +5,12 @@ import type { ScopedMarketQuote } from '../lib/marketPriceKeys';
 import { makeMarketPriceKey, type MarketDestination } from '../lib/marketPriceKeys';
 import type { AlbionItem } from '../lib/items';
 import { getCraftingSpecBonus } from '../lib/craftingSpecs';
-import { compareVerifiedRowsFirst, isVerifiedFinderRow } from '../lib/profitFinderHistory';
+import { calculateDailyPotential, compareVerifiedRowsFirst, isVerifiedFinderRow } from '../lib/profitFinderHistory';
 
 type CandidateSeed = { item: AlbionItem; tier: number; enchant: number; categoryId: string; searchText: string };
 type ContextDataKey = 'allQuotes' | 'marketQuotes' | 'buyOrderQuotes' | 'history';
 type ContextDeltaPayload = { patch?: Partial<FinderCalculationContext>; records?: Partial<Record<ContextDataKey, Array<[string, unknown]>>>; removed?: Partial<Record<ContextDataKey, string[]>>; unavailableAdded?: string[]; unavailableRemoved?: string[] };
-type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; onlyVerified: boolean; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
+type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; onlyVerified: boolean; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market' | 'potential'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
 type HistoryCandidate = { server: string; itemId: string; city: string; quality: number; profit: number };
 type WorkerRequest =
   | { type: 'init'; context: FinderCalculationContext; candidates: CandidateSeed[] }
@@ -315,7 +315,8 @@ function renderView(view: ViewSettings) {
       if (verificationOrder) return verificationOrder;
     }
     let comparison = 0;
-    if (view.sortBy === 'margin') comparison = a.margin - b.margin;
+    if (view.sortBy === 'potential') comparison = (calculateDailyPotential(a.profit, a.soldPerDay) ?? -Infinity) - (calculateDailyPotential(b.profit, b.soldPerDay) ?? -Infinity);
+    else if (view.sortBy === 'margin') comparison = a.margin - b.margin;
     else if (view.sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
     else if (view.sortBy === 'materials') comparison = a.materialCost - b.materialCost;
     else if (view.sortBy === 'sale') comparison = (a.salePrice ?? -1) - (b.salePrice ?? -1);

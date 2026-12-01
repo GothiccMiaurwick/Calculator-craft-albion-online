@@ -237,6 +237,22 @@ test('los selectores propios aceptan teclado sin controles nativos', async ({ pa
   await expect(page.locator('select')).toHaveCount(0);
 });
 
+test('Potencial diario está apagado por defecto y permite ordenar al activarse', async ({ page }) => {
+  await page.goto('/');
+  const toggle = page.getByRole('checkbox', { name: 'Potencial diario' });
+  await expect(toggle).not.toBeChecked();
+  const header = page.locator('[class*="tableHeader"]');
+  await expect(header.getByRole('button', { name: /POTENCIAL DIARIO/i })).toHaveCount(0);
+  await toggle.check();
+  const potential = header.getByRole('button', { name: /POTENCIAL DIARIO/i });
+  await expect(potential).toBeVisible();
+  await potential.click();
+  await expect(potential).toHaveAttribute('aria-pressed', 'true');
+  await expect(potential).toHaveAttribute('data-sort-direction', 'desc');
+  await toggle.uncheck();
+  await expect(header.getByRole('button', { name: /POTENCIAL DIARIO/i })).toHaveCount(0);
+});
+
 test('Mejores para craftear ordena las seis columnas en ambos sentidos', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/');
@@ -335,7 +351,7 @@ test('la fila sin historial muestra guion y no desaparece con el mínimo de vend
   await expect(page.locator('[class*="minimumSoldHint"]')).toContainText('Sin historial no se oculta');
 });
 
-test('muestra Verificando mientras llega el historial y luego Sin referencia si la respuesta está vacía', async ({ page }) => {
+test('muestra Verificando y luego días con ventas más el badge Pocas ventas', async ({ page }) => {
   test.setTimeout(150_000);
   await page.unroute('**/api/proxy/prices?**');
   await page.route('**/api/proxy/prices?**', async (route) => {
@@ -365,9 +381,14 @@ test('muestra Verificando mientras llega el historial y luego Sin referencia si 
   let releaseHistory!: () => void;
   const delayedHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
   await page.route('**/api/proxy/history?**', async (route) => {
-    if (!historyStarted) {
+    const url = new URL(route.request().url());
+    const ids = (url.searchParams.get('ids') || '').split(',');
+    if (ids.includes('T4_MAIN_SWORD')) {
       historyStarted = true;
       await delayedHistory;
+      const location = (url.searchParams.get('locations') || '').split(',').filter(Boolean)[0] || 'Fort Sterling';
+      await route.fulfill({ json: [{ item_id: 'T4_MAIN_SWORD', location, quality: 1, data: [{ timestamp: new Date().toISOString(), avg_price: 2_000_000, item_count: 1 }] }] });
+      return;
     }
     await route.fulfill({ json: [] });
   });
@@ -383,8 +404,9 @@ test('muestra Verificando mientras llega el historial y luego Sin referencia si 
   await expect(row.locator('[class*="soldCell"]')).toContainText('Verificando…');
   await expect(row.locator('[class*="rowBadges"]')).toContainText('Verificando…');
   releaseHistory();
-  await expect(row.locator('[class*="soldCell"]')).toContainText('—');
-  await expect(row.locator('[class*="rowBadges"]')).toContainText('Sin referencia');
+  await expect(row.locator('[class*="soldCell"]')).toContainText('1 de 7 días');
+  await expect(row.locator('[class*="rowBadges"]')).toContainText('Pocas ventas');
+  await expect(row.locator('[class*="soldCell"]')).toHaveAttribute('title', /Fort Sterling.*7 días de ventana.*1 unidades totales/);
 });
 
 test('Solo verificados está activo por defecto y el interruptor muestra u oculta filas pendientes', async ({ page }) => {
