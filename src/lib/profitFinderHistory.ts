@@ -2,7 +2,7 @@ import { MIN_DAYS_WITH_SALES, MIN_SOLD_PER_DAY, type FinderRowValues } from './p
 
 export const HISTORY_PRIORITY_COUNT = 200;
 
-export type HistoryVerificationStatus = 'pending' | 'verified';
+export type HistoryVerificationStatus = 'pending' | 'verified' | 'failed';
 export type HistoryReferenceKind = 'atypical' | 'unreferenced' | undefined;
 export type HistoryPresentation = 'verifying' | 'unreferenced' | 'none';
 export type SoldDayPresentation = 'value' | 'verifying' | 'empty';
@@ -22,7 +22,17 @@ export function hasFewSalesDays(row: Pick<FinderRowValues, 'soldPerDay' | 'soldD
 }
 
 export function calculateDailyPotential(profit: number, soldPerDay: number | null) {
-  return soldPerDay === null ? null : profit * Math.min(soldPerDay, 10);
+  if (soldPerDay === null) return null;
+  const value = profit * Math.min(soldPerDay, 10);
+  return Math.sign(value) * Math.round(Math.abs(value));
+}
+
+export function verificationProgressText(checked: number, total: number, locale: 'es' | 'en' = 'es') {
+  const safeTotal = Math.max(0, total);
+  const safeChecked = Math.min(safeTotal, Math.max(0, checked));
+  return locale === 'es'
+    ? `Verificando ${safeChecked} de ${safeTotal} candidatos...`
+    : `Verifying ${safeChecked} of ${safeTotal} candidates...`;
 }
 
 export function compareVerifiedRowsFirst(left: FinderRowValues, right: FinderRowValues) {
@@ -55,6 +65,6 @@ export function soldDayPresentation(value: number | null, status: HistoryVerific
 }
 
 export function historyResponseStatus(requestSucceeded: boolean): HistoryVerificationStatus {
-  // A successful empty response still completes the lookup; a failed request remains pending.
-  return requestSucceeded ? 'verified' : 'pending';
+  // A successful empty response is verified; a failed lookup is finished but remains unverified.
+  return requestSucceeded ? 'verified' : 'failed';
 }

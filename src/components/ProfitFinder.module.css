@@ -144,6 +144,9 @@
 .missingNotice { color: var(--red, #db476d); font-weight: 800; }
 .partialNotice { color: var(--orange, #a06f11); font-weight: 800; }
 .noRows { padding: 25px 14px; color: var(--text-muted); font-size: 11px; text-align: center; }
+.verificationEmpty { text-align: center; }
+.verificationMessage { padding: 16px 12px 8px; color: var(--text-muted); font-size: 12px; font-weight: 700; }
+.showUnverifiedLink { margin: 12px auto 18px; padding: 0; border: 0; background: transparent; color: var(--primary); font: inherit; font-size: 11px; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .skeletonRows { min-width: 720px; }
 .skeletonRow { height: 58px; box-sizing: border-box; display: grid; grid-template-columns: minmax(190px, 2.1fr) minmax(78px, .85fr) minmax(80px, .85fr) minmax(80px, .85fr) minmax(64px, .65fr) 48px 62px; align-items: center; gap: 7px; padding: 0 9px; border-bottom: 1px solid var(--border); }
 .skeletonRow i { justify-self: end; width: 48%; height: 9px; border-radius: 4px; background: var(--surface-2, var(--surface)); animation: finderSkeletonPulse 1.1s ease-in-out infinite alternate; }

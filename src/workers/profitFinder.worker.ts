@@ -278,7 +278,7 @@ function reportHistoryCandidates(rows: Array<{ itemId: string; values: FinderRow
     historyCandidatesReported.add(key);
     needed.push({ server: context.server, itemId, city: values.saleCity, quality, profit: values.profit });
   }
-  if (needed.length) post({ type: 'history-candidates', candidates: needed });
+  if (needed.length) post({ type: 'history-candidates', candidates: needed.sort((left, right) => right.profit - left.profit) });
 }
 
 function normalizeSearch(value: string) {
