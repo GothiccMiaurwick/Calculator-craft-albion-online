@@ -237,35 +237,36 @@ const INITIAL_RESOURCES: ResourceRow[] = Array.from({ length: 25 }, (_, index) =
   return { tier: `T${tier}.${enchant}`, tela: 0, lingote: 0, tablas: 0, cuero: 0 };
 });
 
+// Journal prices stay empty until loaded from AODP or entered manually.
 const INITIAL_JOURNALS: JournalType[] = [
   {
     name: 'Blacksmith Journal', subtitle: 'WARRIOR', icon: 'Book',
     rows: [
-      { tier: 'T4', buy: 2250, sell: 2950 },
-      { tier: 'T5', buy: 5000, sell: 9100 },
-      { tier: 'T6', buy: 8800, sell: 21500 },
-      { tier: 'T7', buy: 16100, sell: 46000 },
-      { tier: 'T8', buy: 22250, sell: 140000 },
+      { tier: 'T4', buy: 0, sell: 0 },
+      { tier: 'T5', buy: 0, sell: 0 },
+      { tier: 'T6', buy: 0, sell: 0 },
+      { tier: 'T7', buy: 0, sell: 0 },
+      { tier: 'T8', buy: 0, sell: 0 },
     ],
   },
   {
     name: 'Imbuer Journal', subtitle: 'MAGE', icon: 'Book',
     rows: [
-      { tier: 'T4', buy: 2400, sell: 4600 },
-      { tier: 'T5', buy: 5000, sell: 9900 },
-      { tier: 'T6', buy: 7850, sell: 23900 },
-      { tier: 'T7', buy: 12150, sell: 55000 },
-      { tier: 'T8', buy: 23000, sell: 140000 },
+      { tier: 'T4', buy: 0, sell: 0 },
+      { tier: 'T5', buy: 0, sell: 0 },
+      { tier: 'T6', buy: 0, sell: 0 },
+      { tier: 'T7', buy: 0, sell: 0 },
+      { tier: 'T8', buy: 0, sell: 0 },
     ],
   },
   {
     name: 'Fletcher Journal', subtitle: 'HUNTER', icon: 'Book',
     rows: [
-      { tier: 'T4', buy: 2900, sell: 3950 },
-      { tier: 'T5', buy: 5000, sell: 11300 },
-      { tier: 'T6', buy: 6600, sell: 27500 },
-      { tier: 'T7', buy: 11500, sell: 80000 },
-      { tier: 'T8', buy: 26000, sell: 185000 },
+      { tier: 'T4', buy: 0, sell: 0 },
+      { tier: 'T5', buy: 0, sell: 0 },
+      { tier: 'T6', buy: 0, sell: 0 },
+      { tier: 'T7', buy: 0, sell: 0 },
+      { tier: 'T8', buy: 0, sell: 0 },
     ],
   },
   {
