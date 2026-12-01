@@ -1198,26 +1198,26 @@ export default function ProfitFinder() {
           </span>
           {loadState.emptyQuoteCount > 0 && <span className={styles.emptyQuoteNotice} role="status">{locale === 'es' ? `Sin cotizaciones recientes para ${formatNumber(loadState.emptyQuoteCount)} objetos` : `No recent quotes for ${formatNumber(loadState.emptyQuoteCount)} items`}</span>}
           <p>{formatNumber(selectedReturnRate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% · {returnLocation === 'hideout' ? (locale === 'es' ? 'Escondite' : 'Hideout') : returnLocation === 'bonus' ? (locale === 'es' ? 'Ciudad con bonus' : 'City bonus') : materialCity} · {premium ? 'Premium' : (locale === 'es' ? 'Sin Premium' : 'No Premium')} · {useFocus ? (locale === 'es' ? 'Enfoque' : 'Focus') : (locale === 'es' ? 'Sin enfoque' : 'No focus')}</p>
-          {loadState.total > 0 && <div className={styles.progressInline} aria-live="polite">
-          <div className={styles.progressLine}><span style={{ transform: `scaleX(${progressPct / 100})` }} /></div>
-          <div><span>{loadState.active
-            ? loadState.phase === 'prices'
-              ? (locale === 'es' ? `Cargando ${formatNumber(loadState.done)} de ${formatNumber(loadState.total)} lotes…` : `Loading ${formatNumber(loadState.done)} of ${formatNumber(loadState.total)} batches…`)
-              : (locale === 'es' ? `Cargando historial ${formatNumber(loadState.done)} de ${formatNumber(loadState.total)} lotes…` : `Loading history ${formatNumber(loadState.done)} of ${formatNumber(loadState.total)} batches…`)
-            : (locale === 'es' ? 'Carga de mercado completa' : 'Market load complete')}</span><b>{progressPct}% · {formatNumber(loadState.done)}/{formatNumber(loadState.total)}</b></div>
-          {loadState.failures > 0 && <small><AlertTriangle size={13} />{errorText}</small>}
-          {loadState.retrying && <small className={styles.retryInfo}>{retryText}</small>}
-          {loadState.rateLimitFailures > 0 && <small className={styles.rateLimitWarning} role="status">
-            <AlertTriangle size={13} />
-            {loadState.hasCachedData
-              ? (locale === 'es'
-                ? 'AODP siguió limitando las consultas tras reintentar. Se conservan los datos de caché del navegador; cada fila muestra la antigüedad del dato.'
-                : 'AODP continued rate limiting after retry. Browser-cached data is retained; each row shows its data age.')
-              : (locale === 'es'
-                ? 'AODP siguió limitando las consultas tras reintentar. No hay registros en IndexedDB para este servidor; se mantienen los precios que ya estaban en pantalla.'
-                : 'AODP continued rate limiting after retry. No IndexedDB records exist for this server; prices already on screen are retained.')}
-          </small>}
-          </div>}
+          <div className={styles.progressInline} aria-live="polite" data-active={loadState.total > 0}>
+            <div className={styles.progressLine}><span style={{ transform: `scaleX(${progressPct / 100})` }} /></div>
+            <div>{loadState.total > 0 && <><span>{loadState.active
+              ? loadState.phase === 'prices'
+                ? (locale === 'es' ? `Cargando ${formatNumber(loadState.done)} de ${formatNumber(loadState.total)} lotes…` : `Loading ${formatNumber(loadState.done)} of ${formatNumber(loadState.total)} batches…`)
+                : (locale === 'es' ? `Cargando historial ${formatNumber(loadState.done)} de ${formatNumber(loadState.total)} lotes…` : `Loading history ${formatNumber(loadState.done)} of ${formatNumber(loadState.total)} batches…`)
+              : (locale === 'es' ? 'Carga de mercado completa' : 'Market load complete')}</span><b>{progressPct}% · {formatNumber(loadState.done)}/{formatNumber(loadState.total)}</b></>}</div>
+            {loadState.failures > 0 && <small><AlertTriangle size={13} />{errorText}</small>}
+            {loadState.retrying && <small className={styles.retryInfo}>{retryText}</small>}
+            {loadState.rateLimitFailures > 0 && <small className={styles.rateLimitWarning} role="status">
+              <AlertTriangle size={13} />
+              {loadState.hasCachedData
+                ? (locale === 'es'
+                  ? 'AODP siguió limitando las consultas tras reintentar. Se conservan los datos de caché del navegador; cada fila muestra la antigüedad del dato.'
+                  : 'AODP continued rate limiting after retry. Browser-cached data is retained; each row shows its data age.')
+                : (locale === 'es'
+                  ? 'AODP siguió limitando las consultas tras reintentar. No hay registros en IndexedDB para este servidor; se mantienen los precios que ya estaban en pantalla.'
+                  : 'AODP continued rate limiting after retry. No IndexedDB records exist for this server; prices already on screen are retained.')}
+            </small>}
+          </div>
         </div>
 
         <div className={styles.tableHeader}>

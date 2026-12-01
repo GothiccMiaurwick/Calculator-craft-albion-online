@@ -102,8 +102,8 @@ async function instrumentFinderWorker(page: Page) {
           scope.__profitFinderWorkerMessages?.push({ type, bytes: estimateBytes(message), detail });
           return nativePostMessage(message, transfer ?? []);
         }) as typeof worker.postMessage;
-        worker.addEventListener('message', (event: MessageEvent<{ type?: string; rows?: unknown[] }>) => {
-          if (event.data.type === 'rows') scope.__profitFinderWorkerRows = (scope.__profitFinderWorkerRows ?? 0) + (event.data.rows?.length ?? 0);
+        worker.addEventListener('message', (event: MessageEvent<{ type?: string; rows?: unknown[]; calculatedCount?: number }>) => {
+          if (event.data.type === 'done') scope.__profitFinderWorkerRows = Math.max(scope.__profitFinderWorkerRows ?? 0, event.data.calculatedCount ?? 0);
           if (event.data.type === 'updates') scope.__profitFinderWorkerUpdates = (scope.__profitFinderWorkerUpdates ?? 0) + (event.data.rows?.length ?? 0);
           if (event.data.type === 'done') scope.__profitFinderWorkerJobsDone = (scope.__profitFinderWorkerJobsDone ?? 0) + 1;
         });

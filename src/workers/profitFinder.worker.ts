@@ -22,7 +22,7 @@ type WorkerResponse =
   | { type: 'ready' }
   | { type: 'view'; viewId: number; rows: Array<{ itemId: string; values: FinderRowValues }>; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: { itemId: string; values: FinderRowValues } | null }
   | { type: 'history-candidates'; candidates: HistoryCandidate[] }
-  | { type: 'done'; jobId: string }
+  | { type: 'done'; jobId: string; calculatedCount: number }
   | { type: 'error'; jobId: string; message: string };
 type CalculationJob = { jobId: string; itemIds: string[]; cursor: number };
 
@@ -107,7 +107,7 @@ function drainJobs() {
       return;
     }
     cancelledJobs.delete(next.jobId);
-    post({ type: 'done', jobId: next.jobId });
+    post({ type: 'done', jobId: next.jobId, calculatedCount: calculatedIds.size });
   }
   if (dirtyIds.size) scheduleDirtyRows();
 }
@@ -116,7 +116,7 @@ function runJobSlice(job: CalculationJob) {
   if (cancelledJobs.has(job.jobId)) {
     cancelledJobs.delete(job.jobId);
     activeJob = null;
-    post({ type: 'done', jobId: job.jobId });
+    post({ type: 'done', jobId: job.jobId, calculatedCount: calculatedIds.size });
     drainJobs();
     return;
   }
@@ -139,7 +139,7 @@ function runJobSlice(job: CalculationJob) {
       return;
     }
     activeJob = null;
-    post({ type: 'done', jobId: job.jobId });
+    post({ type: 'done', jobId: job.jobId, calculatedCount: calculatedIds.size });
     drainJobs();
   } catch (error) {
     activeJob = null;
