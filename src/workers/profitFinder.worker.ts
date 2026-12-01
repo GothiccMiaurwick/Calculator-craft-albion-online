@@ -5,11 +5,12 @@ import type { ScopedMarketQuote } from '../lib/marketPriceKeys';
 import { makeMarketPriceKey, type MarketDestination } from '../lib/marketPriceKeys';
 import type { AlbionItem } from '../lib/items';
 import { getCraftingSpecBonus } from '../lib/craftingSpecs';
+import { compareVerifiedRowsFirst, isVerifiedFinderRow } from '../lib/profitFinderHistory';
 
 type CandidateSeed = { item: AlbionItem; tier: number; enchant: number; categoryId: string; searchText: string };
 type ContextDataKey = 'allQuotes' | 'marketQuotes' | 'buyOrderQuotes' | 'history';
 type ContextDeltaPayload = { patch?: Partial<FinderCalculationContext>; records?: Partial<Record<ContextDataKey, Array<[string, unknown]>>>; removed?: Partial<Record<ContextDataKey, string[]>>; unavailableAdded?: string[]; unavailableRemoved?: string[] };
-type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
+type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; onlyVerified: boolean; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
 type HistoryCandidate = { server: string; itemId: string; city: string; quality: number; profit: number };
 type WorkerRequest =
   | { type: 'init'; context: FinderCalculationContext; candidates: CandidateSeed[] }
@@ -20,7 +21,7 @@ type WorkerRequest =
   | { type: 'cancel'; jobId: string };
 type WorkerResponse =
   | { type: 'ready' }
-  | { type: 'view'; viewId: number; rows: Array<{ itemId: string; values: FinderRowValues }>; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: { itemId: string; values: FinderRowValues } | null }
+  | { type: 'view'; viewId: number; rows: Array<{ itemId: string; values: FinderRowValues }>; rowCount: number; hiddenRowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: { itemId: string; values: FinderRowValues } | null }
   | { type: 'history-candidates'; candidates: HistoryCandidate[] }
   | { type: 'done'; jobId: string; calculatedCount: number }
   | { type: 'error'; jobId: string; message: string };
@@ -304,9 +305,15 @@ function renderView(view: ViewSettings) {
     filtered.push({ itemId, values });
   }
 
-  filtered.sort((left, right) => {
+  const hiddenRowCount = view.onlyVerified ? filtered.filter(({ values }) => !isVerifiedFinderRow(values)).length : 0;
+  const eligible = view.onlyVerified ? filtered.filter(({ values }) => isVerifiedFinderRow(values)) : filtered;
+  eligible.sort((left, right) => {
     const a = left.values;
     const b = right.values;
+    if (!view.onlyVerified && view.sortBy === 'profit') {
+      const verificationOrder = compareVerifiedRowsFirst(a, b);
+      if (verificationOrder) return verificationOrder;
+    }
     let comparison = 0;
     if (view.sortBy === 'margin') comparison = a.margin - b.margin;
     else if (view.sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
@@ -318,8 +325,8 @@ function renderView(view: ViewSettings) {
     return (view.sortDirection === 'desc' ? -comparison : comparison) || b.profit - a.profit;
   });
 
-  const limited = view.limit === 0 ? filtered : filtered.slice(0, view.limit);
-  const topRow = limited.find(({ values }) => values.profitable) ?? null;
+  const limited = view.limit === 0 ? eligible : eligible.slice(0, view.limit);
+  const topRow = limited.find(({ values }) => values.profitable && isVerifiedFinderRow(values)) ?? null;
   const expandedRowIndex = view.expandedRowId ? limited.findIndex(({ itemId }) => itemId === view.expandedRowId) : -1;
   const logicalScrollTop = expandedRowIndex >= 0 && view.scrollTop > expandedRowIndex * ROW_HEIGHT
     ? view.scrollTop - EXPANDED_DETAIL_HEIGHT
@@ -333,7 +340,8 @@ function renderView(view: ViewSettings) {
     type: 'view',
     viewId: view.viewId,
     rows: limited.slice(startIndex, startIndex + visibleCount),
-    rowCount: limited.length,
+    rowCount: eligible.length,
+    hiddenRowCount,
     profitableCount,
     startIndex,
     expandedRowIndex,

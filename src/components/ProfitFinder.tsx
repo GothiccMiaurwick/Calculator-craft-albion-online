@@ -17,7 +17,7 @@ import { readBrowserMarketSnapshot, writeBrowserMarketSnapshot } from '@/lib/bro
 import { MarketRequestError } from '@/lib/marketRequest';
 import type { HistoryEntry } from '@/lib/api';
 import { calculateFinderRowValues, type FinderCalculationContext, type FinderCandidate, type FinderRow } from '@/lib/profitFinderCalculation';
-import { HISTORY_PRIORITY_COUNT, historyReferencePresentation, historyResponseStatus, historyVerificationKey, soldDayPresentation, sortHistoryCandidates, type HistoryVerificationStatus } from '@/lib/profitFinderHistory';
+import { HISTORY_PRIORITY_COUNT, compareVerifiedRowsFirst, historyReferencePresentation, historyResponseStatus, historyVerificationKey, isVerifiedFinderRow, soldDayPresentation, sortHistoryCandidates, type HistoryVerificationStatus } from '@/lib/profitFinderHistory';
 import StyledSelect from './StyledSelect';
 import styles from './ProfitFinder.module.css';
 
@@ -43,9 +43,9 @@ type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boole
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
 type HistoryCandidate = { server: Server; itemId: string; city: string; quality: number; profit: number };
 type HistoryRequest = HistoryCandidate & { key: string };
-type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: HistoryCandidate[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
+type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; hiddenRowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: HistoryCandidate[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
 type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onDone: () => void; onError: () => void };
-type WorkerViewState = { ready: boolean; rows: FinderRow[]; rowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: FinderRow | null };
+type WorkerViewState = { ready: boolean; rows: FinderRow[]; rowCount: number; hiddenRowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: FinderRow | null };
 
 function mergeFinderRows(previous: FinderRow[], changed: FinderRow[]) {
   if (!previous.length || !changed.length) return previous;
@@ -236,6 +236,7 @@ const FinderTableRow = memo(function FinderTableRow({
           <strong>{row.candidate.treeName}</strong>
           <small><b>T{row.candidate.tier}.{row.candidate.enchant}</b>{row.saleCity || '—'}</small>
           <span className={styles.rowBadges}>
+            {isVerifiedFinderRow(row) && <span className={styles.rowVerified} title={locale === 'es' ? 'Precios completos, historial disponible y ventas diarias suficientes; sin precio atípico.' : 'Complete prices, history available and sufficient daily sales; no atypical price.'}>{locale === 'es' ? 'Verificado' : 'Verified'}</span>}
             {!row.complete && <span className={styles.rowWarning} title={missingTitle} aria-label={locale === 'es' ? 'Faltan precios' : 'Missing prices'}><AlertTriangle size={12} />{locale === 'es' ? 'Faltan precios' : 'Missing prices'}</span>}
             {row.partialQuality && <span className={styles.rowPartial} title={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'} aria-label={locale === 'es' ? 'Estimado con calidades parciales' : 'Estimated with partial qualities'}><Sparkles size={12} />{locale === 'es' ? 'Estimado parcial' : 'Partial estimate'}</span>}
             {row.priceWarning?.kind === 'atypical' && <span className={styles.rowAnomaly} title={priceWarningTitle} aria-label={locale === 'es' ? 'Precio atípico' : 'Atypical price'}>{locale === 'es' ? 'Precio atípico' : 'Atypical price'}</span>}
@@ -330,6 +331,7 @@ export default function ProfitFinder() {
   const [maxAgeDays, setMaxAgeDays] = useState(40);
   const [soldWindowDays, setSoldWindowDays] = useState(7);
   const [minimumSold, setMinimumSold] = useState(0);
+  const [onlyVerified, setOnlyVerified] = useState(true);
   const [sortBy, setSortBy] = useState<SortBy>('profit');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [quantity, setQuantity] = useState(1);
@@ -350,7 +352,7 @@ export default function ProfitFinder() {
   const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
   const [historyCandidateCollectionReady, setHistoryCandidateCollectionReady] = useState(false);
   const [workerUiReady, setWorkerUiReady] = useState(false);
-  const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
+  const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, hiddenRowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
   const [historyCandidates, setHistoryCandidates] = useState<HistoryCandidate[]>([]);
   const [historyVerification, setHistoryVerification] = useState<Record<string, HistoryVerificationStatus>>({});
   const historyRef = useRef(history);
@@ -424,6 +426,7 @@ export default function ProfitFinder() {
             return restored ? [restored] : [];
           }),
           rowCount: message.rowCount,
+          hiddenRowCount: message.hiddenRowCount,
           profitableCount: message.profitableCount,
           startIndex: message.startIndex,
           expandedRowIndex: message.expandedRowIndex,
@@ -774,6 +777,7 @@ export default function ProfitFinder() {
         enchant: enchantFilter === 'all' ? null : Number(enchantFilter),
         specializedOnly,
         minimumSold,
+        onlyVerified,
         sellDestination,
         sortBy,
         sortDirection,
@@ -783,7 +787,7 @@ export default function ProfitFinder() {
         expandedRowId,
       },
     });
-  }, [workerUiReady, candidatesReady, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, sellDestination, sortBy, sortDirection, limit, scrollTop, viewportHeight, expandedRowId]);
+  }, [workerUiReady, candidatesReady, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, onlyVerified, sellDestination, sortBy, sortDirection, limit, scrollTop, viewportHeight, expandedRowId]);
   const priorityCandidates = useMemo(() => {
     if (tierFilter !== 'all' || enchantFilter !== 'all' || categoryFilter !== 'all' || priorityQuery) {
       const filtered = candidates.filter((candidate) => (
@@ -1078,7 +1082,7 @@ export default function ProfitFinder() {
   }, [pricesReady, historyCandidateCollectionReady, historyCandidates, server, soldWindowDays, quality]);
 
   const deferredFallbackRows = useDeferredValue(fallbackRows);
-  const fallbackVisibleRows = useMemo(() => {
+  const fallbackFilteredRows = useMemo(() => {
     const normalizedQuery = searchNormalize(deferredQuery);
     const filtered = deferredFallbackRows.filter((row) => {
       if (normalizedQuery && !row.candidate.searchText.includes(normalizedQuery)) return false;
@@ -1091,7 +1095,17 @@ export default function ProfitFinder() {
       if (sellDestination === 'royal' && row.market !== 'royal') return false;
       if (sellDestination === 'blackMarket' && row.market !== 'blackMarket') return false;
       return true;
-    }).sort((a, b) => {
+    });
+    return filtered;
+  }, [deferredFallbackRows, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, specs, minimumSold, sellDestination]);
+  const fallbackHiddenRowCount = onlyVerified ? fallbackFilteredRows.filter((row) => !isVerifiedFinderRow(row)).length : 0;
+  const fallbackVisibleRows = useMemo(() => {
+    const eligible = onlyVerified ? fallbackFilteredRows.filter(isVerifiedFinderRow) : [...fallbackFilteredRows];
+    eligible.sort((a, b) => {
+      if (!onlyVerified && sortBy === 'profit') {
+        const verificationOrder = compareVerifiedRowsFirst(a, b);
+        if (verificationOrder) return verificationOrder;
+      }
       let comparison = 0;
       if (sortBy === 'margin') comparison = a.margin - b.margin;
       else if (sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
@@ -1102,16 +1116,17 @@ export default function ProfitFinder() {
       else comparison = a.profit - b.profit;
       return (sortDirection === 'desc' ? -comparison : comparison) || b.profit - a.profit;
     });
-    return limit === 0 ? filtered : filtered.slice(0, limit);
-  }, [deferredFallbackRows, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, specs, minimumSold, sellDestination, sortBy, sortDirection, limit]);
+    return limit === 0 ? eligible : eligible.slice(0, limit);
+  }, [fallbackFilteredRows, onlyVerified, sortBy, sortDirection, limit]);
 
   const visibleRows = workerUiReady ? workerView.rows : fallbackVisibleRows;
   const totalRows = workerUiReady ? workerView.rowCount : fallbackVisibleRows.length;
+  const hiddenRowCount = workerUiReady ? workerView.hiddenRowCount : fallbackHiddenRowCount;
   const fallbackProfitableCount = useMemo(() => fallbackRows.filter((row) => row.profitable).length, [fallbackRows]);
   const profitableCount = workerUiReady ? workerView.profitableCount : fallbackProfitableCount;
   const pendingVerificationCount = Object.entries(historyVerification).filter(([key, status]) => key.startsWith(`${server}::`) && key.endsWith(`::${soldWindowDays}`) && status === 'pending').length;
   const verifyingHistory = pricesReady && (!historyCandidateCollectionReady || pendingVerificationCount > 0 || (loadState.active && loadState.phase === 'history'));
-  const displayedTopRow = workerUiReady ? workerView.topRow : visibleRows.find((row) => row.profitable) ?? null;
+  const displayedTopRow = workerUiReady ? workerView.topRow : visibleRows.find((row) => row.profitable && isVerifiedFinderRow(row)) ?? null;
   const rowHeight = 58;
   const expandedDetailHeight = 92;
   const fallbackExpandedRowIndex = expandedRowId ? fallbackVisibleRows.findIndex((row) => row.candidate.item.id === expandedRowId) : -1;
@@ -1253,10 +1268,12 @@ export default function ProfitFinder() {
           <StyledSelect className={styles.filterSelect} ariaLabel={locale === 'es' ? 'Encantamiento' : 'Enchantment'} value={enchantFilter} onChange={setEnchantFilter} options={[{ value: 'all', label: locale === 'es' ? 'Encantamiento: todos' : 'Enchantment: all' }, ...ENCHANTS.map((enchant) => ({ value: String(enchant), label: `.${enchant}` }))]} />
           <label className={styles.minimumSold} title={locale === 'es' ? 'Las filas sin historial se mantienen visibles; el mínimo solo se aplica cuando hay datos.' : 'Rows without history remain visible; the minimum applies only when data exists.'}><span>{locale === 'es' ? 'Min. vendidos/día' : 'Min sold/day'}<small className={styles.minimumSoldHint}>{locale === 'es' ? 'Sin historial no se oculta' : 'No history stays visible'}</small></span><input type="number" min="0" value={minimumSold} onChange={(event) => setMinimumSold(Math.max(0, Number(event.target.value) || 0))} /></label>
           <label className={styles.checkLabel}><input type="checkbox" checked={specializedOnly} onChange={(event) => setSpecializedOnly(event.target.checked)} />{locale === 'es' ? 'Solo mi especialización' : 'My specialization only'}</label>
+          <label className={styles.checkLabel}><input type="checkbox" checked={onlyVerified} onChange={(event) => setOnlyVerified(event.target.checked)} />{locale === 'es' ? 'Solo verificados' : 'Verified only'}</label>
         </div>
 
         <div className={styles.listMeta}>
           <strong>{formatNumber(totalRows)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
+          {!onlyVerified && hiddenRowCount > 0 && <span className={styles.hiddenCount}>{formatNumber(hiddenRowCount)} {locale === 'es' ? 'filas ocultas por el filtro' : 'rows hidden by filter'}</span>}
           <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables verificados' : 'verified profitable'} · {formatNumber(pendingVerificationCount)} {locale === 'es' ? 'pendientes de verificar' : 'pending verification'}</span>
           <span className={styles.profitDisclaimer} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'}>
             <Info size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} />

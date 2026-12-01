@@ -2,12 +2,39 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   HISTORY_PRIORITY_COUNT,
+  compareVerifiedRowsFirst,
   historyReferencePresentation,
   historyResponseStatus,
   historyVerificationKey,
+  isVerifiedFinderRow,
   soldDayPresentation,
   sortHistoryCandidates,
 } from '../../src/lib/profitFinderHistory';
+import type { FinderRowValues } from '../../src/lib/profitFinderCalculation';
+
+function row(overrides: Partial<FinderRowValues> = {}) {
+  return {
+    market: 'royal', salePrice: 100, saleCity: 'Fort Sterling', saleUpdatedAt: '', materialCost: 50,
+    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7,
+    complete: true, missingMaterials: [], partialQuality: false, profitable: true,
+    quoteFreshness: 'fresh', ...overrides,
+  } as FinderRowValues;
+}
+
+test('solo verifica filas completas, con historial y ventas suficientes y sin anomalía', () => {
+  assert.equal(isVerifiedFinderRow(row()), true);
+  assert.equal(isVerifiedFinderRow(row({ complete: false })), false);
+  assert.equal(isVerifiedFinderRow(row({ soldPerDay: null })), false);
+  assert.equal(isVerifiedFinderRow(row({ soldPerDay: 0.5 })), false);
+  assert.equal(isVerifiedFinderRow(row({ priceWarning: { kind: 'atypical', quotePrice: 100, referencePrice: 1, ratio: 100, reference: 'history', city: 'Fort Sterling', quality: 1 } })), false);
+});
+
+test('orden por beneficio prioriza filas verificadas aunque la fila pendiente gane más', () => {
+  const verified = row({ profit: 100 });
+  const unverified = row({ profit: 10_000, soldPerDay: null });
+  assert.ok(compareVerifiedRowsFirst(verified, unverified) < 0);
+  assert.ok(compareVerifiedRowsFirst(unverified, verified) > 0);
+});
 
 test('historial pendiente muestra Verificando y no Sin referencia', () => {
   assert.equal(historyReferencePresentation('pending', 'unreferenced'), 'verifying');

@@ -83,6 +83,7 @@
 .listMeta > span, .listMeta p { margin: 0; color: var(--text-muted); font-size: 9px; white-space: nowrap; }
 .listMeta p { overflow: hidden; text-overflow: ellipsis; }
 .metaProfit { color: var(--green, #4f8f38) !important; font-weight: 800; }
+.hiddenCount { color: var(--text-muted) !important; font-size: 8px !important; }
 .profitDisclaimer { flex: 0 0 auto; color: var(--text-muted); cursor: help; }
 .emptyQuoteNotice { color: var(--orange, #a06f11) !important; font-weight: 750; }
 .progressInline { min-width: 140px; min-height: 16px; flex: 1 1 180px; display: flex; align-items: center; gap: 7px; }
@@ -118,6 +119,7 @@
 .rowAnomaly { color: var(--red, #db476d); background: rgba(var(--red-rgb, 219, 71, 109), .12); }
 .rowUnreferenced { color: var(--text-muted); background: var(--surface-2, var(--surface)); }
 .rowVerifying { max-width: 100px; min-height: 16px; display: inline-flex; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm, 3px); color: var(--orange, #a06f11); background: rgba(var(--orange-rgb, 160, 111, 17), .1); font-size: 7px; font-weight: 800; line-height: 1.1; white-space: normal; }
+.rowVerified { min-height: 16px; display: inline-flex; align-items: center; padding: 2px 4px; border-radius: var(--radius-sm, 3px); color: var(--green, #4f8f38); background: rgba(var(--green-rgb, 79, 143, 56), .1); font-size: 7px; font-weight: 800; line-height: 1.1; }
 .profitCell, .materialCell, .saleCell, .soldCell { display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; }
 .profitCell strong { font-size: 11px; font-weight: 850; }
 .profitCell small, .materialCell small, .saleCell small, .soldCell small { color: var(--text-muted); font-size: 8px; font-weight: 700; }
