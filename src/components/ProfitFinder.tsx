@@ -1273,7 +1273,7 @@ export default function ProfitFinder() {
 
         <div className={styles.listMeta}>
           <strong>{formatNumber(totalRows)} {locale === 'es' ? 'crafteos' : 'crafts'}</strong>
-          {!onlyVerified && hiddenRowCount > 0 && <span className={styles.hiddenCount}>{formatNumber(hiddenRowCount)} {locale === 'es' ? 'filas ocultas por el filtro' : 'rows hidden by filter'}</span>}
+          {onlyVerified && hiddenRowCount > 0 && <span className={styles.hiddenCount}>{formatNumber(hiddenRowCount)} {locale === 'es' ? 'filas ocultas por el filtro' : 'rows hidden by filter'}</span>}
           <span className={styles.metaProfit}>{formatNumber(profitableCount)} {locale === 'es' ? 'rentables verificados' : 'verified profitable'} · {formatNumber(pendingVerificationCount)} {locale === 'es' ? 'pendientes de verificar' : 'pending verification'}</span>
           <span className={styles.profitDisclaimer} title={locale === 'es' ? 'El beneficio no incluye tarifa de estación. Los precios provienen de reportes de jugadores (AODP) y pueden estar desactualizados.' : 'Profit excludes the station fee. Prices come from player reports (AODP) and may be outdated.'}>
             <Info size={14} role="img" aria-label={locale === 'es' ? 'Aviso sobre beneficio y precios' : 'Profit and price data notice'} />
