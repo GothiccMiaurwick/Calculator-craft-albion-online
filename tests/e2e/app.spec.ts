@@ -140,10 +140,12 @@ test.afterEach(async ({ page }, testInfo) => {
 });
 
 test('la pantalla inicial es el buscador global y permite abrir un objeto en la calculadora', async ({ page }) => {
+  test.setTimeout(120_000);
   await page.goto('/');
   await showUnverifiedRows(page);
   await expect(page.getByRole('heading', { name: /Buscador de beneficios de crafteo/i })).toBeVisible();
   await page.getByPlaceholder('Buscar objeto…').fill('gran martillo');
+  await expect(page.locator('[class*="progressInline"]')).toContainText('Carga de mercado completa', { timeout: 90_000 });
   const firstResult = page.locator('button[class*="tableRow"]').first();
   await expect(firstResult).toBeVisible();
   await firstResult.click();
