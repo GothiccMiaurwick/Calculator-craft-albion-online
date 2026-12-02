@@ -44,6 +44,7 @@ const normalizeSearch = (value: string) =>
 
 export default function Sidebar() {
   const {
+    hasHydratedStorage,
     setSelectedItem,
     setSelectedTreeItem,
     selectedTreeItem,
@@ -71,12 +72,13 @@ export default function Sidebar() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (initialMobileCollapseApplied) return;
+    if (!hasHydratedStorage) return;
 
     if (window.innerWidth <= 768 && !sidebarCollapsed) {
       setSidebarCollapsed(true);
     }
     setInitialMobileCollapseApplied(true);
-  }, [initialMobileCollapseApplied, setSidebarCollapsed, sidebarCollapsed]);
+  }, [hasHydratedStorage, initialMobileCollapseApplied, setSidebarCollapsed, sidebarCollapsed]);
 
   useEffect(() => {
     if (!selectedTreeItem) return;

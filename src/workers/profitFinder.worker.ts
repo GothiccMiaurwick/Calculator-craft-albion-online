@@ -10,18 +10,19 @@ import { calculateDailyPotential, compareVerifiedRowsFirst, isVerifiedFinderRow 
 type CandidateSeed = { item: AlbionItem; tier: number; enchant: number; categoryId: string; searchText: string };
 type ContextDataKey = 'allQuotes' | 'marketQuotes' | 'buyOrderQuotes' | 'history';
 type ContextDeltaPayload = { patch?: Partial<FinderCalculationContext>; records?: Partial<Record<ContextDataKey, Array<[string, unknown]>>>; removed?: Partial<Record<ContextDataKey, string[]>>; unavailableAdded?: string[]; unavailableRemoved?: string[] };
-type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; onlyVerified: boolean; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market' | 'potential'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null };
+type ViewSettings = { viewId: number; query: string; category: string; tier: number | null; enchant: number | null; specializedOnly: boolean; minimumSold: number; onlyVerified: boolean; sellDestination: 'royal' | 'blackMarket' | 'best'; sortBy: 'profit' | 'margin' | 'sold' | 'materials' | 'sale' | 'focus' | 'market' | 'potential'; sortDirection: 'asc' | 'desc'; limit: number; scrollTop: number; viewportHeight: number; expandedRowId: string | null; freezeList: boolean };
 type HistoryCandidate = { server: string; itemId: string; city: string; quality: number; profit: number };
 type WorkerRequest =
   | { type: 'init'; context: FinderCalculationContext; candidates: CandidateSeed[] }
   | { type: 'context-delta'; patch: Partial<FinderCalculationContext> }
   | { type: 'data-delta'; quotes?: Array<[0 | 1, number, number, number, number, number, 0 | 1, number]>; quoteItemIds?: string[]; quoteCities?: string[]; quoteTimestamps?: string[]; quoteSources?: string[]; buyOrders?: Array<[string, string, number, number, string]>; history?: HistoryEntry[]; removedQuotes?: string[]; unavailableAdded?: string[]; unavailableRemoved?: string[] }
+  | { type: 'apply-view-updates' }
   | { type: 'view'; view: ViewSettings }
   | { type: 'calculate'; jobId: string; itemIds: string[] }
   | { type: 'cancel'; jobId: string };
 type WorkerResponse =
   | { type: 'ready' }
-  | { type: 'view'; viewId: number; rows: Array<{ itemId: string; values: FinderRowValues }>; rowCount: number; hiddenRowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: { itemId: string; values: FinderRowValues } | null }
+  | { type: 'view'; viewId: number; rows: Array<{ itemId: string; values: FinderRowValues }>; rowCount: number; hiddenRowCount: number; profitableCount: number; pendingChanges: number; startIndex: number; expandedRowIndex: number; topRow: { itemId: string; values: FinderRowValues } | null }
   | { type: 'history-candidates'; candidates: HistoryCandidate[] }
   | { type: 'done'; jobId: string; calculatedCount: number }
   | { type: 'error'; jobId: string; message: string };
@@ -46,6 +47,10 @@ let activeJob: CalculationJob | null = null;
 let dirtyTimer: ReturnType<typeof setTimeout> | undefined;
 let viewTimer: ReturnType<typeof setTimeout> | undefined;
 let currentView: ViewSettings | null = null;
+let freezeViewRequested = false;
+let frozenOrder: string[] | null = null;
+let frozenIntentKey = '';
+let pendingListChangeCount = 0;
 
 function post(message: WorkerResponse) {
   self.postMessage(message);
@@ -326,8 +331,41 @@ function renderView(view: ViewSettings) {
     return (view.sortDirection === 'desc' ? -comparison : comparison) || b.profit - a.profit;
   });
 
-  const limited = view.limit === 0 ? eligible : eligible.slice(0, view.limit);
-  const topRow = limited.find(({ values }) => values.profitable && isVerifiedFinderRow(values)) ?? null;
+  const liveLimited = view.limit === 0 ? eligible : eligible.slice(0, view.limit);
+  const topRow = liveLimited.find(({ values }) => values.profitable && isVerifiedFinderRow(values)) ?? null;
+  const intentKey = JSON.stringify([view.query, view.category, view.tier, view.enchant, view.specializedOnly, view.minimumSold, view.onlyVerified, view.sellDestination, view.sortBy, view.sortDirection, view.limit]);
+  let visibleEligible = eligible;
+  if (freezeViewRequested) {
+    if (!frozenOrder || frozenIntentKey !== intentKey) {
+      if (eligible.length > 0) {
+        frozenOrder = eligible.map(({ itemId }) => itemId);
+        frozenIntentKey = intentKey;
+      } else {
+        frozenOrder = null;
+        frozenIntentKey = intentKey;
+      }
+      pendingListChangeCount = 0;
+    } else {
+      const frozenPositions = new Map(frozenOrder.map((itemId, index) => [itemId, index]));
+      const livePositions = new Map(eligible.map(({ itemId }, index) => [itemId, index]));
+      let changed = 0;
+      for (const [index, { itemId }] of eligible.entries()) {
+        const frozenIndex = frozenPositions.get(itemId);
+        if (frozenIndex === undefined || frozenIndex !== index) changed += 1;
+      }
+      for (const itemId of frozenOrder) if (!livePositions.has(itemId)) changed += 1;
+      pendingListChangeCount = changed;
+      visibleEligible = frozenOrder.flatMap((itemId) => {
+        const values = rowValues.get(itemId);
+        return values ? [{ itemId, values }] : [];
+      });
+    }
+  } else {
+    frozenOrder = null;
+    frozenIntentKey = '';
+    pendingListChangeCount = 0;
+  }
+  const limited = view.limit === 0 ? visibleEligible : visibleEligible.slice(0, view.limit);
   const expandedRowIndex = view.expandedRowId ? limited.findIndex(({ itemId }) => itemId === view.expandedRowId) : -1;
   const logicalScrollTop = expandedRowIndex >= 0 && view.scrollTop > expandedRowIndex * ROW_HEIGHT
     ? view.scrollTop - EXPANDED_DETAIL_HEIGHT
@@ -341,9 +379,10 @@ function renderView(view: ViewSettings) {
     type: 'view',
     viewId: view.viewId,
     rows: limited.slice(startIndex, startIndex + visibleCount),
-    rowCount: eligible.length,
+    rowCount: visibleEligible.length,
     hiddenRowCount,
     profitableCount,
+    pendingChanges: pendingListChangeCount,
     startIndex,
     expandedRowIndex,
     topRow,
@@ -372,7 +411,20 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     applyDataDelta(request);
     return;
   }
+  if (request.type === 'apply-view-updates') {
+    frozenOrder = null;
+    frozenIntentKey = '';
+    pendingListChangeCount = 0;
+    if (currentView) renderView(currentView);
+    return;
+  }
   if (request.type === 'view') {
+    if (freezeViewRequested !== request.view.freezeList) {
+      freezeViewRequested = request.view.freezeList;
+      frozenOrder = null;
+      frozenIntentKey = '';
+      pendingListChangeCount = 0;
+    }
     currentView = request.view;
     if (viewTimer !== undefined) clearTimeout(viewTimer);
     viewTimer = undefined;

@@ -94,6 +94,9 @@
 .progressInline > div:last-of-type b { color: var(--text); }
 .progressInline > small { display: none; }
 .retryInfo, .rateLimitWarning { display: none !important; }
+.updateListBar { position: fixed; left: 50%; bottom: 16px; z-index: 60; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 8px 4px 14px; border: 1px solid rgba(var(--primary-rgb), .4); border-radius: 999px; background: var(--surface); box-shadow: 0 8px 28px rgba(25, 12, 30, .22); color: var(--text); font-size: 12px; font-weight: 750; white-space: nowrap; transform: translateX(-50%); }
+.updateListBar button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary, #fff); font: inherit; cursor: pointer; }
+.updateListBar button:hover { filter: brightness(1.05); }
 
 .tableHeader, .tableRow { display: grid; grid-template-columns: minmax(190px, 2.1fr) minmax(78px, .85fr) minmax(80px, .85fr) minmax(80px, .85fr) minmax(64px, .65fr) 48px 62px; align-items: center; column-gap: 7px; min-width: 720px; }
 .tableHeader { flex: 0 0 29px; position: sticky; top: 0; z-index: 2; min-height: 29px; padding: 0 9px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-2, var(--surface)); }
@@ -102,7 +105,8 @@
 .tableHeader button.activeSort { color: var(--text); }
 .tableHeader button:focus-visible { outline: 1px solid var(--primary); outline-offset: 2px; }
 .virtualScroller { min-height: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.rowWrap { min-width: 720px; border-bottom: 1px solid var(--border); }
+.virtualRows { position: relative; min-width: 720px; }
+.rowWrap { position: absolute; inset: 0 0 auto; height: 58px; min-width: 720px; border-bottom: 1px solid var(--border); will-change: transform; }
 .tableRow { width: 100%; height: 58px; min-height: 58px; padding: 5px 9px; border: 0; background: transparent; color: var(--text); text-align: right; font: inherit; cursor: pointer; }
 .tableRow:hover { background: rgba(var(--primary-rgb), .07); }
 .itemCell { min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; }
@@ -200,7 +204,7 @@
   .progressInline > div:last-of-type { font-size: 7px; }
   .tableHeader, .tableRow { grid-template-columns: minmax(130px, 2fr) minmax(65px, .85fr) minmax(64px, .8fr) minmax(65px, .85fr) 42px; min-width: 0; column-gap: 5px; }
   .tableHeader.withPotential, .tableRow.withPotential { grid-template-columns: minmax(130px, 2fr) minmax(65px, .85fr) minmax(64px, .8fr) minmax(65px, .85fr) 42px; min-width: 0; }
-  .rowWrap { min-width: 0; }
+  .virtualRows, .rowWrap { min-width: 0; }
   .tableHeader > :nth-child(5), .tableRow > :nth-child(5), .tableHeader > :nth-child(7), .tableRow > :nth-child(7) { display: none; }
   .tableHeader.withPotential > :nth-child(5), .tableRow.withPotential > :nth-child(5) { display: flex; }
   .tableHeader.withPotential > :nth-child(6), .tableRow.withPotential > :nth-child(6), .tableHeader.withPotential > :nth-child(7), .tableRow.withPotential > :nth-child(7), .tableHeader.withPotential > :nth-child(8), .tableRow.withPotential > :nth-child(8) { display: none; }
@@ -212,6 +216,7 @@
   .itemCell small { font-size: 8px; gap: 3px; }
   .rowDetail { grid-template-columns: minmax(0, 1fr) auto; height: 92px; padding-left: 8px; }
   .rowDetail button { grid-row: auto; }
+  .updateListBar { bottom: max(12px, env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); font-size: 10px; }
 }
 
 @media (max-width: 420px) {

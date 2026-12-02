@@ -141,16 +141,26 @@ test.afterEach(async ({ page }, testInfo) => {
 
 test('la pantalla inicial es el buscador global y permite abrir un objeto en la calculadora', async ({ page }) => {
   test.setTimeout(120_000);
+  await page.route('**/api/proxy/prices?**', async (route) => {
+    await page.waitForTimeout(1_500);
+    await route.fallback();
+  }, { times: 1 });
   await page.goto('/');
   await showUnverifiedRows(page);
   await expect(page.getByRole('heading', { name: /Buscador de beneficios de crafteo/i })).toBeVisible();
   await page.getByPlaceholder('Buscar objeto…').fill('gran martillo');
-  await expect(page.locator('[class*="progressInline"]')).toContainText('Carga de mercado completa', { timeout: 90_000 });
   const firstResult = page.locator('button[class*="tableRow"]').first();
-  await expect(firstResult).toBeVisible();
+  await expect(firstResult).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[class*="progressInline"]')).toContainText(/Cargando .* lotes/i);
+  const clickedItemName = (await firstResult.locator('strong').first().innerText()).trim();
+  const initialTop = await firstResult.evaluate((row) => row.getBoundingClientRect().top);
+  await expect(page.locator('[class*="updateListBar"]')).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => firstResult.evaluate((row) => row.getBoundingClientRect().top)).toBe(initialTop);
   await firstResult.click();
+  await expect(firstResult).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: /Abrir calculadora de este objeto/i }).click();
   await expect(page.getByRole('button', { name: /ACTUALIZAR PRECIOS/i }).first()).toBeVisible();
+  await expect(page.locator('[class*="itemTitle"]')).toContainText(clickedItemName);
 });
 
 test('el buscador se mantiene usable y sin scroll horizontal en varios anchos', async ({ page }) => {

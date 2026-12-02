@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import { ChevronDown, ChevronUp, Search, Settings2, AlertTriangle, RefreshCw, Trophy, Sparkles, Info } from 'lucide-react';
 import { useApp } from '@/lib/AppContext';
@@ -42,9 +42,9 @@ type LoadState = { active: boolean; phase: 'prices' | 'history'; retrying: boole
 type WorkerRowMessage = { itemId: string; values: Omit<FinderRow, 'candidate'> };
 type HistoryCandidate = { server: Server; itemId: string; city: string; quality: number; profit: number };
 type HistoryRequest = HistoryCandidate & { key: string };
-type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; hiddenRowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: HistoryCandidate[] } | { type: 'done'; jobId: string } | { type: 'error'; jobId: string; message: string };
+type WorkerMessage = { type: 'ready' } | { type: 'view'; viewId: number; rows: WorkerRowMessage[]; rowCount: number; hiddenRowCount: number; profitableCount: number; pendingChanges: number; startIndex: number; expandedRowIndex: number; topRow: WorkerRowMessage | null } | { type: 'history-candidates'; candidates: HistoryCandidate[] } | { type: 'done'; jobId: string; calculatedCount?: number } | { type: 'error'; jobId: string; message: string };
 type WorkerJob = { candidates: FinderCandidate[]; candidateById: Map<string, FinderCandidate>; onDone: () => void; onError: () => void };
-type WorkerViewState = { ready: boolean; rows: FinderRow[]; rowCount: number; hiddenRowCount: number; profitableCount: number; startIndex: number; expandedRowIndex: number; topRow: FinderRow | null };
+type WorkerViewState = { ready: boolean; rows: FinderRow[]; rowCount: number; hiddenRowCount: number; profitableCount: number; pendingChanges: number; startIndex: number; expandedRowIndex: number; topRow: FinderRow | null };
 
 type FinderDataDelta = {
   quotes?: ScopedMarketQuotes;
@@ -183,6 +183,7 @@ function friendlyMissingMaterial(id: string, locale: 'es' | 'en') {
 
 type FinderTableRowProps = {
   row: FinderRow;
+  style?: CSSProperties;
   locale: 'es' | 'en';
   showDailyPotential: boolean;
   expanded: boolean;
@@ -195,6 +196,7 @@ type FinderTableRowProps = {
 
 const FinderTableRow = memo(function FinderTableRow({
   row,
+  style,
   locale,
   showDailyPotential,
   expanded,
@@ -217,7 +219,7 @@ const FinderTableRow = memo(function FinderTableRow({
       : `Atypical price: ${formatNumber(row.priceWarning.quotePrice)} · reference ${row.priceWarning.reference === 'history' ? '40-day weighted average' : 'other-city median'} ${formatNumber(row.priceWarning.referencePrice)} · ${formatNumber(row.priceWarning.ratio, { maximumFractionDigits: 1 })}× · ${row.priceWarning.city} · quality ${row.priceWarning.quality}`)
     : locale === 'es' ? 'Sin referencia: faltan historial de 40 días y cotizaciones frescas de otras ciudades.' : 'No reference: 40-day history and fresh quotes from other cities are unavailable.';
 
-  return <div className={styles.rowWrap}>
+  return <div className={styles.rowWrap} style={style}>
     <button className={`${styles.tableRow}${showDailyPotential ? ` ${styles.withPotential}` : ''}`} onClick={() => onToggle(itemId)} aria-expanded={expanded}>
       <span className={styles.itemCell}>
         <img src={getItemImageUrl(itemId)} alt="" loading="lazy" width={64} height={64} />
@@ -333,6 +335,8 @@ export default function ProfitFinder() {
   const [scrollTop, setScrollTop] = useState(0);
   const latestScrollTop = useRef(0);
   const scrollFrame = useRef<number | null>(null);
+  const lastListInteractionAt = useRef(0);
+  const autoApplyListTimer = useRef<number | null>(null);
   const [viewportHeight, setViewportHeight] = useState(700);
   const tableScroller = useRef<HTMLDivElement>(null);
   const historyRequested = useRef(new Set<string>());
@@ -351,12 +355,17 @@ export default function ProfitFinder() {
   const [backgroundRows, setBackgroundRows] = useState<FinderRow[]>([]);
   const [historyCandidateCollectionReady, setHistoryCandidateCollectionReady] = useState(false);
   const [workerUiReady, setWorkerUiReady] = useState(false);
-  const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, hiddenRowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
+  const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, hiddenRowCount: 0, profitableCount: 0, pendingChanges: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
   const workerViewTimer = useRef<number | null>(null);
   const pendingWorkerView = useRef<WorkerViewState | null>(null);
   const lastWorkerViewAt = useRef(0);
   const loadActiveRef = useRef(loadState.active);
-  useEffect(() => { loadActiveRef.current = loadState.active; }, [loadState.active]);
+  useEffect(() => {
+    loadActiveRef.current = loadState.active;
+    if (loadState.active) lastListInteractionAt.current = Date.now();
+  }, [loadState.active]);
+
+
   const [historyCandidates, setHistoryCandidates] = useState<HistoryCandidate[]>([]);
   const [historyVerification, setHistoryVerification] = useState<Record<string, HistoryVerificationStatus>>({});
   const historyRef = useRef(history);
@@ -393,6 +402,8 @@ export default function ProfitFinder() {
     const worker = new Worker(new URL('../workers/profitFinder.worker.ts', import.meta.url), { type: 'module' });
     const jobs = workerJobs.current;
     calculationWorker.current = worker;
+    const applyListUpdates = () => worker.postMessage({ type: 'apply-view-updates' });
+    window.addEventListener('profit-finder-apply-list-updates', applyListUpdates);
     worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
       const message = event.data;
       if (message.type === 'ready') {
@@ -424,6 +435,22 @@ export default function ProfitFinder() {
       }
       if (message.type === 'view') {
         if (message.viewId < latestWorkerViewId.current) return;
+        if (autoApplyListTimer.current !== null) window.clearTimeout(autoApplyListTimer.current);
+        autoApplyListTimer.current = null;
+        if (loadActiveRef.current && message.pendingChanges > 0) {
+          const waitMs = Math.max(0, 10_000 - (Date.now() - lastListInteractionAt.current));
+          const applyWhenIdleAtTop = () => {
+            autoApplyListTimer.current = null;
+            if (latestScrollTop.current > 1) return;
+            const remainingIdle = 10_000 - (Date.now() - lastListInteractionAt.current);
+            if (remainingIdle > 0) {
+              autoApplyListTimer.current = window.setTimeout(applyWhenIdleAtTop, remainingIdle);
+              return;
+            }
+            worker.postMessage({ type: 'apply-view-updates' });
+          };
+          autoApplyListTimer.current = window.setTimeout(applyWhenIdleAtTop, waitMs);
+        }
         const restoreRow = ({ itemId, values }: WorkerRowMessage) => {
           const candidate = candidateByIdRef.current.get(itemId);
           return candidate ? { candidate, ...values } : null;
@@ -438,6 +465,7 @@ export default function ProfitFinder() {
           rowCount: message.rowCount,
           hiddenRowCount: message.hiddenRowCount,
           profitableCount: message.profitableCount,
+          pendingChanges: message.pendingChanges,
           startIndex: message.startIndex,
           expandedRowIndex: message.expandedRowIndex,
           topRow,
@@ -477,6 +505,9 @@ export default function ProfitFinder() {
       event.preventDefault();
     };
     return () => {
+      window.removeEventListener('profit-finder-apply-list-updates', applyListUpdates);
+      if (autoApplyListTimer.current !== null) window.clearTimeout(autoApplyListTimer.current);
+      autoApplyListTimer.current = null;
       if (workerViewTimer.current !== null) window.clearTimeout(workerViewTimer.current);
       workerViewTimer.current = null;
       pendingWorkerView.current = null;
@@ -817,9 +848,10 @@ export default function ProfitFinder() {
         scrollTop,
         viewportHeight,
         expandedRowId,
+        freezeList: loadState.active,
       },
     });
-  }, [workerUiReady, candidatesReady, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, onlyVerified, sellDestination, sortBy, sortDirection, limit, scrollTop, viewportHeight, expandedRowId]);
+  }, [workerUiReady, candidatesReady, deferredQuery, categoryFilter, tierFilter, enchantFilter, specializedOnly, minimumSold, onlyVerified, sellDestination, sortBy, sortDirection, limit, scrollTop, viewportHeight, expandedRowId, loadState.active]);
   const priorityCandidates = useMemo(() => {
     if (tierFilter !== 'all' || enchantFilter !== 'all' || categoryFilter !== 'all' || priorityQuery) {
       const filtered = candidates.filter((candidate) => (
@@ -1403,7 +1435,8 @@ export default function ProfitFinder() {
           <button {...sortHeaderAttributes('market')} className={sortBy === 'market' ? styles.activeSort : ''} onClick={() => changeSort('market')}>{locale === 'es' ? 'MERCADO' : 'MARKET'} {sortIcon('market')}</button>
           <button {...sortHeaderAttributes('focus')} className={sortBy === 'focus' ? styles.activeSort : ''} onClick={() => changeSort('focus')}>{locale === 'es' ? 'ENFOQUE' : 'FOCUS'} {sortIcon('focus')}</button>
         </div>
-        <div ref={tableScroller} className={styles.virtualScroller} onScroll={(event) => {
+        <div ref={tableScroller} className={styles.virtualScroller} onPointerDown={() => { lastListInteractionAt.current = Date.now(); }} onKeyDown={() => { lastListInteractionAt.current = Date.now(); }} onScroll={(event) => {
+          lastListInteractionAt.current = Date.now();
           latestScrollTop.current = event.currentTarget.scrollTop;
           if (scrollFrame.current !== null) return;
           scrollFrame.current = window.requestAnimationFrame(() => {
@@ -1425,11 +1458,14 @@ export default function ProfitFinder() {
           </div> : verificationFinishedEmpty ? <div className={styles.noRows} role="status">
             <span>{locale === 'es' ? 'La verificación terminó, pero no hay filas verificadas para mostrar.' : 'Verification finished, but there are no verified rows to show.'}</span>
             <button className={styles.showUnverifiedLink} onClick={() => setOnlyVerified(false)}>{locale === 'es' ? 'Ver filas sin verificar' : 'Show unverified rows'}</button>
-          </div> : visibleRows.length === 0 ? <div className={styles.noRows}>{locale === 'es' ? 'No hay objetos para estos filtros.' : 'No items match these filters.'}</div> : <>
-            <div style={{ height: startIndex * rowHeight + (expandedRowIndex >= 0 && expandedRowIndex < startIndex ? expandedDetailHeight : 0) }} />
-            {renderedRows.map((row) => <FinderTableRow
+          </div> : visibleRows.length === 0 ? <div className={styles.noRows}>{locale === 'es' ? 'No hay objetos para estos filtros.' : 'No items match these filters.'}</div> : <div className={styles.virtualRows} style={{ height: totalRows * rowHeight + (expandedRowIndex >= 0 ? expandedDetailHeight : 0) }}>
+            {renderedRows.map((row, index) => {
+              const absoluteIndex = startIndex + index;
+              const translateY = absoluteIndex * rowHeight + (expandedRowIndex >= 0 && absoluteIndex > expandedRowIndex ? expandedDetailHeight : 0);
+              return <FinderTableRow
               key={row.candidate.item.id}
               row={row}
+              style={{ transform: `translateY(${translateY}px)` }}
               locale={locale}
               showDailyPotential={showDailyPotential}
               expanded={expandedRowId === row.candidate.item.id}
@@ -1438,10 +1474,14 @@ export default function ProfitFinder() {
               selectedReturnRate={selectedReturnRate}
               onToggle={toggleExpandedRow}
               onOpenCalculator={handleOpenCalculator}
-            />)}
-            <div style={{ height: Math.max(0, (totalRows - startIndex - renderedRows.length) * rowHeight + (expandedRowIndex >= startIndex + renderedRows.length ? expandedDetailHeight : 0)) }} />
-          </>}
+            />;
+            })}
+          </div>}
         </div>
+        {loadState.active && workerView.pendingChanges > 0 && <div className={styles.updateListBar} role="status" aria-live="polite">
+          <span>{locale === 'es' ? `${formatNumber(workerView.pendingChanges)} cambios en la lista` : `${formatNumber(workerView.pendingChanges)} list changes`}</span>
+          <button type="button" onClick={() => window.dispatchEvent(new Event('profit-finder-apply-list-updates'))}>{locale === 'es' ? 'Actualizar' : 'Update'}</button>
+        </div>}
       </section>
     </section>
   );
