@@ -15,11 +15,12 @@ import {
 } from '../../src/lib/profitFinderHistory';
 import type { FinderRowValues } from '../../src/lib/profitFinderCalculation';
 import { formatNumber } from '../../src/lib/numberFormat';
+import { calculateUnitsLast7Days } from '../../src/lib/api';
 
 function row(overrides: Partial<FinderRowValues> = {}) {
   return {
     market: 'royal', salePrice: 100, saleCity: 'Fort Sterling', saleUpdatedAt: '', materialCost: 50,
-    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7, soldDaysWithSales: 3, soldTotalUnits: 14,
+    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7, soldDaysWithSales: 3, soldTotalUnits: 14, soldUnitsLast7Days: 14,
     complete: true, missingMaterials: [], partialQuality: false, profitable: true,
     quoteFreshness: 'fresh', ...overrides,
   } as FinderRowValues;
@@ -37,13 +38,38 @@ test('solo verifica filas completas, con historial y ventas suficientes y sin an
   assert.equal(isVerifiedFinderRow(row({ priceWarning: { kind: 'atypical', quotePrice: 100, referencePrice: 1, ratio: 100, reference: 'history', city: 'Fort Sterling', quality: 1 } })), false);
 });
 
-test('potencial diario es estimativo y limita el volumen usado a diez unidades diarias', () => {
-  assert.equal(calculateDailyPotential(2_000, 2), 4_000);
-  assert.equal(calculateDailyPotential(2_000, 12), 20_000);
+test('potencial diario usa unidades de siete días entre siete y limita a diez por día', () => {
+  assert.equal(calculateDailyPotential(2_000, 14), 4_000);
+  assert.equal(calculateDailyPotential(2_000, 84), 20_000);
   assert.equal(calculateDailyPotential(2_000, null), null);
-  assert.equal(calculateDailyPotential(100_000, 3.44083667), 344_084);
-  assert.equal(calculateDailyPotential(-0.5, 1), -1);
-  assert.equal(formatNumber(calculateDailyPotential(100_000, 3.44083667)!), '344,084');
+  assert.equal(calculateDailyPotential(100_000, 3.44083667 * 7), 344_084);
+  assert.equal(calculateDailyPotential(-0.5, 7), -1);
+  assert.equal(formatNumber(calculateDailyPotential(100_000, 3.44083667 * 7)!), '344,084');
+});
+
+test('el potencial de 7 días cuenta como cero los días sin reporte', () => {
+  const now = Date.parse('2025-05-08T12:00:00.000Z');
+  const totalUnits = calculateUnitsLast7Days([{
+    item_id: 'T4_MAIN_SWORD', location: 'Fort Sterling', quality: 1,
+    data: [
+      { timestamp: '2025-05-08T00:00:00Z', avg_price: 10, item_count: 2 },
+      { timestamp: '2025-05-04T00:00:00Z', avg_price: 10, item_count: 5 },
+      { timestamp: '2025-05-01T00:00:00Z', avg_price: 10, item_count: 100 },
+    ],
+  }], 'Fort Sterling', 1, now);
+  assert.equal(totalUnits, 7);
+  assert.equal(calculateDailyPotential(1_000, totalUnits), 1_000);
+});
+
+test('el potencial ignora otra ciudad y calidad y no estima sin puntos válidos', () => {
+  const now = Date.parse('2025-05-08T12:00:00.000Z');
+  const history = [
+    { item_id: 'T4_MAIN_SWORD', location: 'Fort Sterling', quality: 1, data: [{ timestamp: '2025-05-08T00:00:00Z', avg_price: 10, item_count: 7 }] },
+    { item_id: 'T4_MAIN_SWORD', location: 'Lymhurst', quality: 1, data: [{ timestamp: '2025-05-08T00:00:00Z', avg_price: 10, item_count: 70 }] },
+    { item_id: 'T4_MAIN_SWORD', location: 'Fort Sterling', quality: 2, data: [{ timestamp: '2025-05-08T00:00:00Z', avg_price: 10, item_count: 700 }] },
+  ];
+  assert.equal(calculateUnitsLast7Days(history, 'Fort Sterling', 1, now), 7);
+  assert.equal(calculateUnitsLast7Days([], 'Fort Sterling', 1, now), null);
 });
 
 test('orden por beneficio prioriza filas verificadas aunque la fila pendiente gane más', () => {

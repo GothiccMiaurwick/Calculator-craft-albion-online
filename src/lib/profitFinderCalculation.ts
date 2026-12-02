@@ -1,4 +1,4 @@
-import { calculateAverageSoldPerDay, getPriceFreshness, parseMarketTimestamp, type HistoryEntry } from './api';
+import { calculateAverageSoldPerDay, calculateUnitsLast7Days, getPriceFreshness, parseMarketTimestamp, type HistoryEntry } from './api';
 import type { ScopedMarketQuotes, MarketDestination } from './marketPriceKeys';
 import { makeMarketPriceKey } from './marketPriceKeys';
 import type { AlbionItem, Server } from './items';
@@ -36,6 +36,7 @@ export type FinderRow = {
   soldDays: number;
   soldDaysWithSales: number;
   soldTotalUnits: number;
+  soldUnitsLast7Days: number | null;
   complete: boolean;
   missingMaterials: string[];
   partialQuality: boolean;
@@ -350,6 +351,7 @@ export function calculateFinderRowValues(
       soldDays: sold.days,
       soldDaysWithSales: sold.daysWithSales,
       soldTotalUnits: sold.totalUnits,
+      soldUnitsLast7Days: calculateUnitsLast7Days(historyEntries, winningCity, typeof quality === 'number' ? quality : 1, now),
       complete,
       missingMaterials: costResult.missingMaterials,
       partialQuality,

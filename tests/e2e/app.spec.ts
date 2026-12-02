@@ -410,6 +410,8 @@ test('muestra Verificando y luego días con ventas más el badge Pocas ventas', 
   await expect(row.locator('[class*="soldCell"]')).toContainText('1 de 7 días');
   await expect(row.locator('[class*="rowBadges"]')).toContainText('Pocas ventas');
   await expect(row.locator('[class*="soldCell"]')).toHaveAttribute('title', /Fort Sterling.*7 días de ventana.*1 unidades totales/);
+  await page.getByRole('checkbox', { name: 'Potencial diario' }).check();
+  await expect(row.locator('[class*="potentialCell"]')).toHaveAttribute('title', /Estimación conservadora:.*unidades de 7 días ÷ 7/);
 });
 
 test('Solo verificados está activo por defecto y el interruptor muestra u oculta filas pendientes', async ({ page }) => {

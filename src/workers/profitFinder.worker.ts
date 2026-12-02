@@ -315,7 +315,7 @@ function renderView(view: ViewSettings) {
       if (verificationOrder) return verificationOrder;
     }
     let comparison = 0;
-    if (view.sortBy === 'potential') comparison = (calculateDailyPotential(a.profit, a.soldPerDay) ?? -Infinity) - (calculateDailyPotential(b.profit, b.soldPerDay) ?? -Infinity);
+    if (view.sortBy === 'potential') comparison = (calculateDailyPotential(a.profit, a.soldUnitsLast7Days) ?? -Infinity) - (calculateDailyPotential(b.profit, b.soldUnitsLast7Days) ?? -Infinity);
     else if (view.sortBy === 'margin') comparison = a.margin - b.margin;
     else if (view.sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
     else if (view.sortBy === 'materials') comparison = a.materialCost - b.materialCost;

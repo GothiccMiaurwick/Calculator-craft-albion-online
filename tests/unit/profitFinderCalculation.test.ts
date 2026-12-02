@@ -121,7 +121,14 @@ test('50 filas calculadas por el motor compartido mantienen hash de paridad', ()
   const materialIds = [...new Set(candidates.flatMap(({ item }) => getFallbackRecipe(item.id).map(({ id }) => id)))];
   const baseContext = buildContext(ids, materialIds);
   const rows = candidates.map((candidate, index) => calculateFinderRowValues(candidate, { ...baseContext, premium: index % 2 === 0 }));
-  const checksum = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  // The fixed pre-optimization hash covers established calculation outputs;
+  // the new 7-day potential input is tested separately.
+  const establishedOutputs = rows.map((row) => {
+    const { soldUnitsLast7Days, ...legacyRow } = row;
+    void soldUnitsLast7Days;
+    return legacyRow;
+  });
+  const checksum = createHash('sha256').update(JSON.stringify(establishedOutputs)).digest('hex');
   assert.equal(checksum, 'f68afa52bf6a178349b484b3ed37040c6c27be7cc6258c17427499043a5ceb13');
 });
 

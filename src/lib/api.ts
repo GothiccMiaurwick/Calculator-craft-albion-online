@@ -122,6 +122,38 @@ export interface AverageSoldPerDay {
   totalUnits: number;
 }
 
+/** Units reported in the current UTC day and previous six days. Missing dates contribute zero. */
+export function calculateUnitsLast7Days(
+  history: HistoryEntry[],
+  location: string,
+  quality = 1,
+  now = Date.now(),
+): number | null {
+  const volumeByDay = new Map<string, number>();
+  let hasValidPoint = false;
+  for (const entry of history) {
+    if (entry.location !== location || entry.quality !== quality) continue;
+    for (const point of entry.data ?? []) {
+      const timestamp = parseMarketTimestamp(point.timestamp);
+      if (timestamp === null || !Number.isFinite(point.item_count) || point.item_count < 0) continue;
+      hasValidPoint = true;
+      const day = new Date(timestamp).toISOString().slice(0, 10);
+      volumeByDay.set(day, (volumeByDay.get(day) ?? 0) + point.item_count);
+    }
+  }
+  if (!hasValidPoint) return null;
+
+  const end = new Date(now);
+  end.setUTCHours(0, 0, 0, 0);
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - 6);
+  const startDay = start.toISOString().slice(0, 10);
+  const endDay = end.toISOString().slice(0, 10);
+  return [...volumeByDay]
+    .filter(([day]) => day >= startDay && day <= endDay)
+    .reduce((total, [, units]) => total + units, 0);
+}
+
 /** Averages volume over distinct UTC dates that have a valid history point for one location. */
 export function calculateAverageSoldPerDay(
   history: HistoryEntry[],

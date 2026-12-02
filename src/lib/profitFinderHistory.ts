@@ -21,9 +21,9 @@ export function hasFewSalesDays(row: Pick<FinderRowValues, 'soldPerDay' | 'soldD
     && row.soldDaysWithSales < MIN_DAYS_WITH_SALES;
 }
 
-export function calculateDailyPotential(profit: number, soldPerDay: number | null) {
-  if (soldPerDay === null) return null;
-  const value = profit * Math.min(soldPerDay, 10);
+export function calculateDailyPotential(profit: number, soldUnitsLast7Days: number | null) {
+  if (soldUnitsLast7Days === null) return null;
+  const value = profit * Math.min(soldUnitsLast7Days / 7, 10);
   return Math.sign(value) * Math.round(Math.abs(value));
 }
 

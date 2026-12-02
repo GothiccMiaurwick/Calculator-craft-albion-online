@@ -209,7 +209,7 @@ const FinderTableRow = memo(function FinderTableRow({
   const itemId = row.candidate.item.id;
   const stale = row.quoteFreshness === 'stale';
   const isUseful = row.complete && row.salePrice !== null && row.salePrice > 0;
-  const dailyPotential = calculateDailyPotential(row.profit, row.soldPerDay);
+  const dailyPotential = calculateDailyPotential(row.profit, row.soldUnitsLast7Days);
   const referencePresentation = historyReferencePresentation(historyStatus, row.priceWarning?.kind);
   const soldPresentation = soldDayPresentation(row.soldPerDay, historyStatus);
   const missingTitle = `${locale === 'es' ? 'Faltan precios: ' : 'Missing prices: '}${row.missingMaterials.map((id) => friendlyMissingMaterial(id, locale)).join(', ') || (locale === 'es' ? 'materiales sin cotizar' : 'unquoted materials')}`;
@@ -243,7 +243,7 @@ const FinderTableRow = memo(function FinderTableRow({
       </span>
       {showDailyPotential && <span className={styles.potentialCell} title={dailyPotential === null
         ? (locale === 'es' ? 'Estimación no disponible hasta tener Sold / day.' : 'Estimate unavailable until Sold / day is known.')
-        : `${formatNumber(dailyPotential)} · ${locale === 'es' ? 'Estimación: beneficio por crafteo × min(Sold / day, 10).' : 'Estimate: profit per craft × min(Sold / day, 10).'}`}><strong>{dailyPotential === null ? '—' : formatNumber(dailyPotential)}</strong><small>{locale === 'es' ? 'estimado' : 'estimated'}</small></span>}
+        : `${formatNumber(dailyPotential)} · ${locale === 'es' ? 'Estimación conservadora: beneficio por crafteo × min(unidades de 7 días ÷ 7, 10); los días sin reporte cuentan como 0.' : 'Conservative estimate: profit per craft × min(7-day units ÷ 7, 10); days without reports count as 0.'}`}><strong>{dailyPotential === null ? '—' : formatNumber(dailyPotential)}</strong><small>{locale === 'es' ? 'estimado' : 'estimated'}</small></span>}
       <span className={styles.materialCell}><strong>{row.complete ? formatNumber(row.materialCost) : '—'}</strong><small>{row.materialUpdatedAt ? formatPriceAge(row.materialUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
       <span className={styles.saleCell}><strong>{row.salePrice ? formatNumber(row.salePrice) : '—'}</strong><small className={stale ? styles.staleText : ''}>{row.saleUpdatedAt ? formatPriceAge(row.saleUpdatedAt, locale) : (locale === 'es' ? 'Sin datos' : 'No data')}</small></span>
       <span className={styles.soldCell} title={row.soldPerDay !== null
@@ -1166,7 +1166,7 @@ export default function ProfitFinder() {
         if (verificationOrder) return verificationOrder;
       }
       let comparison = 0;
-      if (sortBy === 'potential') comparison = (calculateDailyPotential(a.profit, a.soldPerDay) ?? -Infinity) - (calculateDailyPotential(b.profit, b.soldPerDay) ?? -Infinity);
+      if (sortBy === 'potential') comparison = (calculateDailyPotential(a.profit, a.soldUnitsLast7Days) ?? -Infinity) - (calculateDailyPotential(b.profit, b.soldUnitsLast7Days) ?? -Infinity);
       else if (sortBy === 'margin') comparison = a.margin - b.margin;
       else if (sortBy === 'sold') comparison = (a.soldPerDay ?? -1) - (b.soldPerDay ?? -1);
       else if (sortBy === 'materials') comparison = a.materialCost - b.materialCost;
