@@ -124,8 +124,9 @@ test('50 filas calculadas por el motor compartido mantienen hash de paridad', ()
   // The fixed pre-optimization hash covers established calculation outputs;
   // the new 7-day potential input is tested separately.
   const establishedOutputs = rows.map((row) => {
-    const { soldUnitsLast7Days, ...legacyRow } = row;
-    void soldUnitsLast7Days;
+    const { soldUnitsInWindow, salesWindowDays, ...legacyRow } = row;
+    void soldUnitsInWindow;
+    void salesWindowDays;
     return legacyRow;
   });
   const checksum = createHash('sha256').update(JSON.stringify(establishedOutputs)).digest('hex');
@@ -223,6 +224,10 @@ test('una cotización normal con historial y ventas suficientes puede ser rentab
   assert.equal(row.priceWarning, undefined);
   assert.equal(row.soldPerDay, 100);
   assert.equal(row.soldDaysWithSales, 3);
+  assert.equal(row.soldTotalUnits, 300);
+  assert.equal(row.soldUnitsInWindow, 300);
+  assert.equal(row.salesWindowDays, 7);
+  assert.equal(row.soldTotalUnits / 7, row.soldPerDay! * row.soldDaysWithSales / 7);
   assert.equal(row.profitable, true);
 });
 

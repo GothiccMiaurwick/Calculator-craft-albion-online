@@ -15,12 +15,12 @@ import {
 } from '../../src/lib/profitFinderHistory';
 import type { FinderRowValues } from '../../src/lib/profitFinderCalculation';
 import { formatNumber } from '../../src/lib/numberFormat';
-import { calculateUnitsLast7Days } from '../../src/lib/api';
+import { calculateHistorySalesWindow, calculateUnitsLast7Days } from '../../src/lib/api';
 
 function row(overrides: Partial<FinderRowValues> = {}) {
   return {
     market: 'royal', salePrice: 100, saleCity: 'Fort Sterling', saleUpdatedAt: '', materialCost: 50,
-    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7, soldDaysWithSales: 3, soldTotalUnits: 14, soldUnitsLast7Days: 14,
+    materialUpdatedAt: '', profit: 50, margin: 100, focusCost: 0, soldPerDay: 2, soldDays: 7, soldDaysWithSales: 3, soldTotalUnits: 14, soldUnitsInWindow: 14, salesWindowDays: 7,
     complete: true, missingMaterials: [], partialQuality: false, profitable: true,
     quoteFreshness: 'fresh', ...overrides,
   } as FinderRowValues;
@@ -45,6 +45,17 @@ test('potencial diario usa unidades de siete días entre siete y limita a diez p
   assert.equal(calculateDailyPotential(100_000, 3.44083667 * 7), 344_084);
   assert.equal(calculateDailyPotential(-0.5, 7), -1);
   assert.equal(formatNumber(calculateDailyPotential(100_000, 3.44083667 * 7)!), '344,084');
+  assert.equal(calculateDailyPotential(2_000, 28, 14), 4_000);
+});
+
+test('Sold / day y potencial derivan del mismo total y ventana elegida', () => {
+  const window = calculateHistorySalesWindow([{
+    item_id: 'T4_MAIN_SWORD', location: 'Bridgewatch', quality: 1,
+    data: [3, 0, 9, 4, 0, 8, 6].map((item_count, index) => ({ timestamp: `2025-05-${String(index + 1).padStart(2, '0')}T00:00:00Z`, avg_price: 10, item_count })),
+  }], 'Bridgewatch', 1, 7)!;
+  const perSalesDay = window.totalUnits / window.daysWithSales;
+  assert.equal(calculateDailyPotential(700, window.totalUnits, 7), Math.round(700 * (window.totalUnits / 7)));
+  assert.equal(window.totalUnits / 7, perSalesDay * window.daysWithSales / 7);
 });
 
 test('el potencial de 7 días cuenta como cero los días sin reporte', () => {

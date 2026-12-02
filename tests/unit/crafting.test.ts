@@ -4,7 +4,7 @@ import { aggregateMaterialPurchaseQuantities, calculateCrafting, calculateMarket
 import { getFallbackRecipe } from '../../src/lib/fallbacks';
 import { CATEGORIES, ENCHANTS, TIERS } from '../../src/lib/items';
 import { getConfiguredReturnRate } from '../../src/lib/returnRates';
-import { calculateAverageSoldPerDay, formatPriceAge, getPriceFreshness, parseMarketTimestamp, usableMarketPrice } from '../../src/lib/api';
+import { calculateAverageSoldPerDay, calculateHistorySalesWindow, formatPriceAge, getPriceFreshness, parseMarketTimestamp, usableMarketPrice } from '../../src/lib/api';
 import { CALCULATOR_TAX_RATES, GAME_CONSTANTS, getMarketplaceTaxRate } from '../../src/lib/gameConstants';
 import { makeMarketPriceKey, normalizeScopedMarketQuotes } from '../../src/lib/marketPriceKeys';
 import { getExpectedSalePriceEstimate } from '../../src/lib/craftingSpecs';
@@ -406,6 +406,16 @@ test('Sold / day cuenta solo los días de la ventana que tuvieron ventas', () =>
 test('Sold / day limita los días de cobertura a la ventana más reciente sin cambiar el promedio', () => {
   const history = [{ item_id: 'T4_ITEM', location: 'Bridgewatch', quality: 1, data: Array.from({ length: 8 }, (_, index) => ({ timestamp: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00Z`, avg_price: 10, item_count: index < 7 ? 1 : 0 })) }];
   assert.deepEqual(calculateAverageSoldPerDay(history, 'Bridgewatch'), { average: 7 / 8, days: 8, daysWithSales: 6, totalUnits: 7 });
+});
+
+test('Sold / day and daily potential share the same seven newest history dates', () => {
+  const history = [{ item_id: 'T4_ITEM', location: 'Bridgewatch', quality: 1, data: [100, 4, 0, 2, 0, 5, 0, 3].map((item_count, index) => ({ timestamp: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00Z`, avg_price: 10, item_count })) }];
+  const window = calculateHistorySalesWindow(history, 'Bridgewatch', 1, 7);
+  assert.deepEqual(window, {
+    average: 3.5, days: 7, daysWithSales: 4, totalUnits: 14,
+    dates: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08'],
+  });
+  assert.equal(window!.totalUnits / 7, window!.average! * window!.daysWithSales / 7);
 });
 
 test('suma del planificador coincide con el beneficio de sus filas configuradas', () => {

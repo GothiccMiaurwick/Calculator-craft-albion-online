@@ -1,4 +1,4 @@
-import { calculateAverageSoldPerDay, calculateUnitsLast7Days, getPriceFreshness, parseMarketTimestamp, type HistoryEntry } from './api';
+import { calculateHistorySalesWindow, getPriceFreshness, parseMarketTimestamp, type HistoryEntry } from './api';
 import type { ScopedMarketQuotes, MarketDestination } from './marketPriceKeys';
 import { makeMarketPriceKey } from './marketPriceKeys';
 import type { AlbionItem, Server } from './items';
@@ -36,7 +36,8 @@ export type FinderRow = {
   soldDays: number;
   soldDaysWithSales: number;
   soldTotalUnits: number;
-  soldUnitsLast7Days: number | null;
+  soldUnitsInWindow: number | null;
+  salesWindowDays: number;
   complete: boolean;
   missingMaterials: string[];
   partialQuality: boolean;
@@ -328,9 +329,8 @@ export function calculateFinderRowValues(
         : (locale === 'es' ? 'Ciudad con bono' : 'City bonus');
     const winningCity = winningSale?.city || city;
     const historyEntries = history[`${server}::${item.id}::${winningCity}::${typeof quality === 'number' ? quality : 1}`] ?? [];
-    const sold = winningCity === BLACK_MARKET
-      ? calculateAverageSoldPerDay(historyEntries, BLACK_MARKET, typeof quality === 'number' ? quality : 1, context.soldWindowDays ?? 7)
-      : calculateAverageSoldPerDay(historyEntries, winningCity, typeof quality === 'number' ? quality : 1, context.soldWindowDays ?? 7);
+    const salesWindowDays = context.soldWindowDays ?? 7;
+    const sold = calculateHistorySalesWindow(historyEntries, winningCity, typeof quality === 'number' ? quality : 1, salesWindowDays);
     const saleUpdatedAt = winningSale?.updatedAt ?? '';
     const quoteFreshness = withinAge(saleUpdatedAt, maxAgeDays, now) ? getPriceFreshness(saleUpdatedAt, now) : 'stale';
     const priceWarning = winningSale && winner && winningSale.price !== null
@@ -347,17 +347,18 @@ export function calculateFinderRowValues(
       profit: winningResult?.gananciaNeta ?? 0,
       margin: winningResult?.margenGanancia ?? 0,
       focusCost: getAdjustedFocusCost(item, tier, enchant, activeSpecs),
-      soldPerDay: sold.average,
-      soldDays: sold.days,
-      soldDaysWithSales: sold.daysWithSales,
-      soldTotalUnits: sold.totalUnits,
-      soldUnitsLast7Days: calculateUnitsLast7Days(historyEntries, winningCity, typeof quality === 'number' ? quality : 1, now),
+      soldPerDay: sold?.average ?? null,
+      soldDays: sold?.days ?? 0,
+      soldDaysWithSales: sold?.daysWithSales ?? 0,
+      soldTotalUnits: sold?.totalUnits ?? 0,
+      soldUnitsInWindow: sold?.totalUnits ?? null,
+      salesWindowDays,
       complete,
       missingMaterials: costResult.missingMaterials,
       partialQuality,
       profitable: Boolean(winningResult && winningResult.gananciaNeta > 0 && winningResult.isComplete && !partialQuality
         && quoteFreshness !== 'stale' && quoteFreshness !== 'missing'
-        && sold.average !== null && sold.average >= MIN_SOLD_PER_DAY
+        && sold !== null && sold.average !== null && sold.average >= MIN_SOLD_PER_DAY
         && sold.daysWithSales >= MIN_DAYS_WITH_SALES
         && priceWarning?.kind !== 'atypical' && priceWarning?.kind !== 'unreferenced'),
       quoteFreshness,

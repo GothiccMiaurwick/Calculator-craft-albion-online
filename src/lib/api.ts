@@ -122,6 +122,43 @@ export interface AverageSoldPerDay {
   totalUnits: number;
 }
 
+export interface HistorySalesWindow extends AverageSoldPerDay {
+  dates: string[];
+}
+
+/** Uses the newest N UTC date buckets returned for one item, city and quality. */
+export function calculateHistorySalesWindow(
+  history: HistoryEntry[],
+  location: string,
+  quality = 1,
+  windowDays = 7,
+): HistorySalesWindow | null {
+  const volumeByDay = new Map<string, number>();
+  for (const entry of history) {
+    if (entry.location !== location || entry.quality !== quality) continue;
+    for (const point of entry.data ?? []) {
+      const timestamp = parseMarketTimestamp(point.timestamp);
+      if (timestamp === null || !Number.isFinite(point.item_count) || point.item_count < 0) continue;
+      const day = new Date(timestamp).toISOString().slice(0, 10);
+      volumeByDay.set(day, (volumeByDay.get(day) ?? 0) + point.item_count);
+    }
+  }
+
+  const limit = Math.max(0, Math.floor(windowDays));
+  if (limit === 0) return null;
+  const dates = [...volumeByDay.keys()].sort().slice(-limit);
+  if (dates.length === 0) return null;
+  const totalUnits = dates.reduce((total, day) => total + (volumeByDay.get(day) ?? 0), 0);
+  const daysWithSales = dates.filter((day) => (volumeByDay.get(day) ?? 0) > 0).length;
+  return {
+    average: daysWithSales > 0 ? totalUnits / daysWithSales : null,
+    days: dates.length,
+    daysWithSales,
+    totalUnits,
+    dates,
+  };
+}
+
 /** Units reported in the current UTC day and previous six days. Missing dates contribute zero. */
 export function calculateUnitsLast7Days(
   history: HistoryEntry[],
