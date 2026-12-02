@@ -354,6 +354,11 @@ export default function ProfitFinder() {
   const [historyCandidateCollectionReady, setHistoryCandidateCollectionReady] = useState(false);
   const [workerUiReady, setWorkerUiReady] = useState(false);
   const [workerView, setWorkerView] = useState<WorkerViewState>({ ready: false, rows: [], rowCount: 0, hiddenRowCount: 0, profitableCount: 0, startIndex: 0, expandedRowIndex: -1, topRow: null });
+  const workerViewTimer = useRef<number | null>(null);
+  const pendingWorkerView = useRef<WorkerViewState | null>(null);
+  const lastWorkerViewAt = useRef(0);
+  const loadActiveRef = useRef(loadState.active);
+  useEffect(() => { loadActiveRef.current = loadState.active; }, [loadState.active]);
   const [historyCandidates, setHistoryCandidates] = useState<HistoryCandidate[]>([]);
   const [historyVerification, setHistoryVerification] = useState<Record<string, HistoryVerificationStatus>>({});
   const historyRef = useRef(history);
@@ -426,7 +431,7 @@ export default function ProfitFinder() {
           return candidate ? { candidate, ...values } : null;
         };
         const topRow = message.topRow ? restoreRow(message.topRow) : null;
-        setWorkerView({
+        const nextWorkerView: WorkerViewState = {
           ready: true,
           rows: message.rows.flatMap((row) => {
             const restored = restoreRow(row);
@@ -438,7 +443,23 @@ export default function ProfitFinder() {
           startIndex: message.startIndex,
           expandedRowIndex: message.expandedRowIndex,
           topRow,
-        });
+        };
+        pendingWorkerView.current = nextWorkerView;
+        const applyPendingWorkerView = () => {
+          workerViewTimer.current = null;
+          const pending = pendingWorkerView.current;
+          pendingWorkerView.current = null;
+          if (!pending) return;
+          lastWorkerViewAt.current = performance.now();
+          setWorkerView(pending);
+        };
+        const elapsedSinceView = performance.now() - lastWorkerViewAt.current;
+        if (!loadActiveRef.current || elapsedSinceView >= 1000) {
+          if (workerViewTimer.current !== null) window.clearTimeout(workerViewTimer.current);
+          applyPendingWorkerView();
+        } else if (workerViewTimer.current === null) {
+          workerViewTimer.current = window.setTimeout(applyPendingWorkerView, Math.ceil(1000 - elapsedSinceView));
+        }
         return;
       }
       const job = jobs.get(message.jobId);
@@ -458,6 +479,9 @@ export default function ProfitFinder() {
       event.preventDefault();
     };
     return () => {
+      if (workerViewTimer.current !== null) window.clearTimeout(workerViewTimer.current);
+      workerViewTimer.current = null;
+      pendingWorkerView.current = null;
       worker.terminate();
       calculationWorker.current = null;
       initializedWorker.current = null;
